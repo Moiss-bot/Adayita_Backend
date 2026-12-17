@@ -1,0 +1,75 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          discovery:
+            locator:
+              enabled: false
+
+          routes:
+            - id: ms-auth
+              uri: lb://ms-auth
+              predicates:
+                - Path=/api/auth/**
+
+            - id: ms-producto
+              uri: lb://ms-producto
+              predicates:
+                - Path=/api/productos/**
+
+            - id: ms-inventario
+              uri: lb://ms-inventario
+              predicates:
+                - Path=/api/inventario/**
+
+            - id: ms-cliente
+              uri: lb://ms-cliente
+              predicates:
+                - Path=/api/clientes/**
+
+            - id: ms-ventas
+              uri: lb://ms-ventas
+              predicates:
+                - Path=/api/ventas/**
+
+            - id: ms-caja
+              uri: lb://ms-caja
+              predicates:
+                - Path=/api/caja/**
+
+          globalcors:
+            add-to-simple-url-handler-mapping: true
+            cors-configurations:
+              '[/**]':
+                allowed-origins:
+                  - ${FRONTEND_URL:http://localhost:4200}
+                allowed-methods:
+                  - GET
+                  - POST
+                  - PUT
+                  - PATCH
+                  - DELETE
+                  - OPTIONS
+                allowed-headers:
+                  - Authorization
+                  - Content-Type
+                  - Accept
+                max-age: 3600
+
+jwt:
+  secret: ${JWT_SECRET}
+
+eureka:
+  instance:
+    hostname: ${SERVICE_HOSTNAME:localhost}
+    prefer-ip-address: false
+
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+    fetch-registry: true
+    register-with-eureka: true

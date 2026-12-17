@@ -1,0 +1,36 @@
+server:
+  port: ${PORT:8085}
+
+spring:
+  datasource:
+    url: ${DB_VENTAS_URL:jdbc:postgresql://localhost:5432/db_ventas}
+    username: ${DB_VENTAS_USERNAME:postgres}
+    password: ${DB_VENTAS_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: ${DDL_AUTO:validate}
+    show-sql: ${SHOW_SQL:false}
+
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connectTimeout: 5000
+            readTimeout: 10000
+
+jwt:
+  secret: ${JWT_SECRET}
+
+eureka:
+  instance:
+    hostname: ${SERVICE_HOSTNAME:localhost}
+    prefer-ip-address: false
+
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+    fetch-registry: true
+    register-with-eureka: true

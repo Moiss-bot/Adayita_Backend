@@ -1,0 +1,33 @@
+# Configuracion comun de Polleria Adayita
+
+spring:
+  jackson:
+    time-zone: America/Lima
+
+  jpa:
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          batch_size: 10
+          time_zone: UTC
+        order_inserts: true
+        order_updates: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+  endpoint:
+    health:
+      show-details: never
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
+
+  level:
+    root: INFO
+    com.adayita: ${LOG_LEVEL:INFO}
