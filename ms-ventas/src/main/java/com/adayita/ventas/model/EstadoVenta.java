@@ -1,5 +1,9 @@
 package com.adayita.ventas.model;
 
 public enum EstadoVenta {
-    EMITIDA, ANULADA
+
+    EN_PROCESO,
+    CONFIRMADA,
+    ANULADA,
+    REQUIERE_REVISION
 }

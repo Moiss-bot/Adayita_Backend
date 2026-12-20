@@ -1,73 +1,191 @@
 package com.adayita.gateway.filter;
 
 import com.adayita.gateway.service.JwtService;
+
+import org.springframework.beans.factory.annotation.Value;
+
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
+
 import org.springframework.core.Ordered;
 import org.springframework.core.io.buffer.DataBuffer;
+
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
+
 import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
-import java.util.List;
+import java.util.Set;
 
 @Component
 public class JwtAuthFilter implements GlobalFilter, Ordered {
 
-    private static final List<String> PUBLIC_PREFIXES = List.of(
-            "/api/auth/password/forgot", "/api/auth/password/reset", "/api/auth/login", "/api/auth/test",
-            "/api/v1/recovery",
-            "/auth/password/forgot", "/auth/password/reset", "/auth/login", "/auth/test",
-            "/swagger-ui", "/webjars", "/docs/", "/actuator", "/favicon"
-    );
-
     private final JwtService jwtService;
 
+    @Value("${springdoc.swagger-ui.enabled:false}")
+    private boolean swaggerEnabled;
+
+    private static final Set<String> DOCUMENTACION = Set.of(
+
+            "/docs/auth",
+
+            "/docs/productos",
+
+            "/docs/inventario",
+
+            "/docs/clientes",
+
+            "/docs/ventas",
+
+            "/docs/caja"
+    );
+
     public JwtAuthFilter(JwtService jwtService) {
+
         this.jwtService = jwtService;
     }
 
     @Override
-    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
-        String path = exchange.getRequest().getURI().getPath();
+    public Mono<Void> filter(
+            ServerWebExchange exchange,
+            GatewayFilterChain chain
+    ) {
 
-        if (exchange.getRequest().getMethod() == HttpMethod.OPTIONS
-                || path.equals("/")
-                || (exchange.getRequest().getMethod() == HttpMethod.POST && path.equals("/ventas/yape/eventos"))
-                || (exchange.getRequest().getMethod() == HttpMethod.GET && path.matches("/ventas/comprobante-publico/[a-f0-9]{64}"))
-                || PUBLIC_PREFIXES.stream().anyMatch(path::startsWith)) {
+        String path = exchange.getRequest()
+                .getURI()
+                .getPath();
+
+        HttpMethod method =
+                exchange.getRequest().getMethod();
+
+        // PERMITIR PREFLIGHT Y RUTAS PUBLICAS
+
+        if (HttpMethod.OPTIONS.equals(method)
+                || isPublicPath(path, method)) {
+
             return chain.filter(exchange);
         }
 
-        String authorization = exchange.getRequest().getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
-        if (authorization == null || !authorization.startsWith("Bearer ")) {
-            return unauthorized(exchange, "Token de acceso requerido");
+        // OBTENER TOKEN JWT
+
+        String authorization =
+                exchange.getRequest()
+                        .getHeaders()
+                        .getFirst(HttpHeaders.AUTHORIZATION);
+
+        if (authorization == null
+                || !authorization.startsWith("Bearer ")) {
+
+            return unauthorized(
+                    exchange,
+                    "Token de acceso requerido"
+            );
         }
 
-        String token = authorization.substring(7).trim();
-        if (token.isEmpty() || !jwtService.isValid(token)) {
-            return unauthorized(exchange, "Token vencido o invalido");
+        // EXTRAER TOKEN
+
+        String token =
+                authorization.substring(7).trim();
+
+        // VALIDAR TOKEN
+
+        if (token.isEmpty()
+                || !jwtService.isValid(token)) {
+
+            return unauthorized(
+                    exchange,
+                    "Token vencido o inválido"
+            );
         }
 
         return chain.filter(exchange);
     }
 
-    private Mono<Void> unauthorized(ServerWebExchange exchange, String message) {
-        exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);
-        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        byte[] body = ("{\"status\":401,\"message\":\"" + message + "\"}")
-                .getBytes(StandardCharsets.UTF_8);
-        DataBuffer buffer = exchange.getResponse().bufferFactory().wrap(body);
-        return exchange.getResponse().writeWith(Mono.just(buffer));
+    private boolean isPublicPath(
+            String path,
+            HttpMethod method
+    ) {
+
+        // LOGIN
+
+        if (HttpMethod.POST.equals(method)
+                && path.equals("/api/auth/login")) {
+
+            return true;
+        }
+
+        // BIENVENIDA Y MONITOREO
+
+        if (HttpMethod.GET.equals(method)
+                && (
+                path.equals("/")
+                        || path.equals("/actuator/health")
+        )) {
+
+            return true;
+        }
+
+        // DOCUMENTACION SOLO SI ESTA HABILITADA
+
+        return swaggerEnabled
+
+                && HttpMethod.GET.equals(method)
+
+                && DOCUMENTACION.contains(path);
+    }
+
+    // RESPUESTA NO AUTORIZADA
+
+    private Mono<Void> unauthorized(
+            ServerWebExchange exchange,
+            String message
+    ) {
+
+        exchange.getResponse()
+                .setStatusCode(HttpStatus.UNAUTHORIZED);
+
+        exchange.getResponse()
+                .getHeaders()
+                .setContentType(MediaType.APPLICATION_JSON);
+
+        exchange.getResponse()
+                .getHeaders()
+                .set(
+                        HttpHeaders.WWW_AUTHENTICATE,
+                        "Bearer"
+                );
+
+        exchange.getResponse()
+                .getHeaders()
+                .set(
+                        HttpHeaders.CACHE_CONTROL,
+                        "no-store"
+                );
+
+        byte[] body = (
+                "{\"status\":401,\"message\":\""
+                        + message
+                        + "\"}"
+        ).getBytes(StandardCharsets.UTF_8);
+
+        DataBuffer buffer =
+                exchange.getResponse()
+                        .bufferFactory()
+                        .wrap(body);
+
+        return exchange.getResponse()
+                .writeWith(Mono.just(buffer));
     }
 
     @Override
     public int getOrder() {
+
         return -100;
     }
 }

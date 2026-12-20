@@ -13,6 +13,11 @@ spring:
       ddl-auto: ${DDL_AUTO:validate}
     show-sql: ${SHOW_SQL:false}
 
+  jackson:
+    default-property-inclusion: non_null
+    deserialization:
+      accept-float-as-int: false
+
 jwt:
   secret: ${JWT_SECRET}
 
@@ -26,3 +31,15 @@ eureka:
       defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
     fetch-registry: true
     register-with-eureka: true
+
+app:
+  gateway-url: ${GATEWAY_URL:http://localhost:8080}
+
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:true}
+    path: /api-docs
+
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:true}
+    path: /swagger-ui.html

@@ -70,6 +70,12 @@
       <artifactId>spring-cloud-starter-loadbalancer</artifactId>
     </dependency>
 
+    <!-- Circuit Breaker / Resilience4j -->
+    <dependency>
+      <groupId>org.springframework.cloud</groupId>
+      <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
+    </dependency>
+
     <!-- Spring Security -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -126,6 +132,13 @@
       <version>${springdoc.version}</version>
     </dependency>
 
+    <!-- Apache POI / Exportación de reportes Excel -->
+    <dependency>
+      <groupId>org.apache.poi</groupId>
+      <artifactId>poi-ooxml</artifactId>
+      <version>5.4.1</version>
+    </dependency>
+
     <!-- Pruebas automatizadas -->
     <dependency>
       <groupId>org.springframework.boot</groupId>
@@ -151,6 +164,7 @@
         <artifactId>maven-compiler-plugin</artifactId>
         <configuration>
           <release>${java.version}</release>
+
           <annotationProcessorPaths>
 
             <path>
@@ -193,4 +207,3 @@
   </build>
 
 </project>
-

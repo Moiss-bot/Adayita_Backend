@@ -1,10 +1,124 @@
 package com.adayita.ventas.service;
+
 import com.adayita.ventas.model.PeruTime;
-import com.adayita.ventas.model.Venta;
-import com.libreria.ventas.model.*;import java.time.*;import org.junit.jupiter.api.Test;import static org.junit.jupiter.api.Assertions.*;
+
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+
+import static org.junit.jupiter.api.Assertions.*;
+
 class PeruTimeTest {
- @Test void utcTimestampCrossesBackToCorrectPeruDate(){assertEquals("2026-11-02T23:17:24-05:00", PeruTime.fromStored(LocalDateTime.parse("2026-11-03T04:17:24"),"UTC").toString());}
- @Test void preservesLegacyTimestampWithoutProvenTimezone(){assertEquals("2026-11-01T22:46:33-05:00",PeruTime.fromStored(LocalDateTime.parse("2026-11-01T22:46:33"),null).toString());}
- @Test void peruTimestampIsNotConvertedTwice(){assertEquals("2026-11-02T23:17:24-05:00",PeruTime.fromStored(LocalDateTime.parse("2026-11-02T23:17:24"),"America/Lima").toString());}
- @Test void saleSerializesOffset(){var v=new Venta();v.setFecha(LocalDateTime.parse("2026-11-03T00:33:42"));v.setFechaZona("UTC");assertEquals(LocalDate.of(2026,11,2),v.getFecha().toLocalDate());assertEquals(ZoneOffset.ofHours(-5),v.getFecha().getOffset());}
+
+ @Test
+ void debeUtilizarZonaHorariaDePeru() {
+
+  assertEquals(
+          ZoneId.of("America/Lima"),
+          PeruTime.ZONE
+  );
+ }
+
+ @Test
+ void debeConvertirUtcAHoraPeruana() {
+
+  Instant fechaUtc =
+          Instant.parse("2026-12-20T15:30:00Z");
+
+  OffsetDateTime resultado =
+          PeruTime.convertir(fechaUtc);
+
+  assertEquals(
+          OffsetDateTime.parse(
+                  "2026-12-20T10:30:00-05:00"
+          ),
+          resultado
+  );
+ }
+
+ @Test
+ void debeConservarLaFechaCorrectaEnPeru() {
+
+  Instant fechaUtc =
+          Instant.parse("2026-12-21T04:30:00Z");
+
+  OffsetDateTime resultado =
+          PeruTime.convertir(fechaUtc);
+
+  assertEquals(
+          LocalDate.of(2026, 12, 20),
+          resultado.toLocalDate()
+  );
+ }
+
+ @Test
+ void debeUtilizarOffsetMenosCinco() {
+
+  OffsetDateTime resultado =
+          PeruTime.convertir(Instant.now());
+
+  assertEquals(
+          ZoneOffset.ofHours(-5),
+          resultado.getOffset()
+  );
+ }
+
+ @Test
+ void debeConservarElInstanteOriginal() {
+
+  Instant fechaOriginal =
+          Instant.parse("2026-12-20T18:00:00Z");
+
+  OffsetDateTime resultado =
+          PeruTime.convertir(fechaOriginal);
+
+  assertEquals(
+          fechaOriginal,
+          resultado.toInstant()
+  );
+ }
+
+ @Test
+ void debeObtenerFechaActualDePeru() {
+
+  LocalDate antes =
+          LocalDate.now(ZoneId.of("America/Lima"));
+
+  LocalDate resultado =
+          PeruTime.hoy();
+
+  LocalDate despues =
+          LocalDate.now(ZoneId.of("America/Lima"));
+
+  assertTrue(
+          resultado.equals(antes)
+                  || resultado.equals(despues)
+  );
+ }
+
+ @Test
+ void debeObtenerInstanteActual() {
+
+  Instant antes = Instant.now();
+
+  Instant resultado = PeruTime.ahora();
+
+  Instant despues = Instant.now();
+
+  assertFalse(resultado.isBefore(antes));
+
+  assertFalse(resultado.isAfter(despues));
+ }
+
+ @Test
+ void debePermitirFechaNula() {
+
+  assertNull(
+          PeruTime.convertir(null)
+  );
+ }
 }

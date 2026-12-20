@@ -1,6 +1,8 @@
-
 package com.adayita.cliente.service;
 
+import com.adayita.cliente.dto.ClienteRequest;
+import com.adayita.cliente.dto.ClienteResponse;
+import com.adayita.cliente.mapper.ClienteMapper;
 import com.adayita.cliente.model.Cliente;
 import com.adayita.cliente.repository.ClienteRepository;
 import org.springframework.http.HttpStatus;
@@ -15,246 +17,226 @@ import java.util.Locale;
 public class ClienteServiceImpl implements ClienteService {
 
     private final ClienteRepository repository;
+    private final ClienteMapper mapper;
 
-    public ClienteServiceImpl(ClienteRepository repository) {
+    public ClienteServiceImpl(
+            ClienteRepository repository,
+            ClienteMapper mapper
+    ) {
         this.repository = repository;
+        this.mapper = mapper;
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<Cliente> listarClientes() {
-        return repository.findAll();
+    public List<ClienteResponse> listarClientes(String consulta) {
+
+        if (consulta == null || consulta.isBlank()) {
+            return mapper.toResponseList(
+                    repository.findAllByActivoTrueOrderByNombreAscApellidoAsc()
+            );
+        }
+
+        String busqueda = normalizarTexto(consulta);
+
+        // Búsqueda por nombre completo
+        if (busqueda.contains(" ")) {
+
+            String texto = busqueda.toLowerCase(Locale.ROOT);
+
+            List<Cliente> clientes = repository
+                    .findAllByActivoTrueOrderByNombreAscApellidoAsc()
+                    .stream()
+                    .filter(cliente -> {
+
+                        String nombreCompleto =
+                                cliente.getNombre() + " " +
+                                        cliente.getApellido();
+
+                        String apellidoNombre =
+                                cliente.getApellido() + " " +
+                                        cliente.getNombre();
+
+                        String telefono = cliente.getTelefono() == null
+                                ? ""
+                                : cliente.getTelefono();
+
+                        return nombreCompleto
+                                .toLowerCase(Locale.ROOT)
+                                .contains(texto)
+
+                                || apellidoNombre
+                                .toLowerCase(Locale.ROOT)
+                                .contains(texto)
+
+                                || telefono.contains(busqueda);
+                    })
+                    .toList();
+
+            return mapper.toResponseList(clientes);
+        }
+
+        return mapper.toResponseList(
+                repository
+                        .findByActivoTrueAndNombreContainingIgnoreCaseOrActivoTrueAndApellidoContainingIgnoreCaseOrActivoTrueAndTelefonoContainingOrderByNombreAscApellidoAsc(
+                                busqueda,
+                                busqueda,
+                                busqueda
+                        )
+        );
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Cliente obtenerCliente(Long id) {
-        return repository.findById(id)
+    public List<ClienteResponse> listarClientesInactivos() {
+
+        return mapper.toResponseList(
+                repository.findAllByActivoFalseOrderByNombreAscApellidoAsc()
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public ClienteResponse obtenerCliente(Long id) {
+
+        Cliente cliente = repository.findByIdAndActivoTrue(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "Cliente activo no encontrado"
+                ));
+
+        return mapper.toResponse(cliente);
+    }
+
+    @Override
+    @Transactional
+    public ClienteResponse crearCliente(ClienteRequest request) {
+
+        Cliente cliente = mapper.toEntity(request);
+
+        normalizar(cliente);
+
+        cliente.setActivo(true);
+
+        return mapper.toResponse(
+                repository.save(cliente)
+        );
+    }
+
+    @Override
+    @Transactional
+    public ClienteResponse actualizarCliente(
+            Long id,
+            ClienteRequest request
+    ) {
+
+        Cliente cliente = obtenerClienteBloqueado(id);
+
+        if (!Boolean.TRUE.equals(cliente.getActivo())) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "No se puede actualizar un cliente desactivado"
+            );
+        }
+
+        mapper.updateEntity(request, cliente);
+
+        normalizar(cliente);
+
+        return mapper.toResponse(
+                repository.save(cliente)
+        );
+    }
+
+    @Override
+    @Transactional
+    public void eliminarCliente(Long id) {
+
+        Cliente cliente = obtenerClienteBloqueado(id);
+
+        if (!Boolean.TRUE.equals(cliente.getActivo())) {
+            return;
+        }
+
+        cliente.setActivo(false);
+
+        repository.save(cliente);
+    }
+
+    @Override
+    @Transactional
+    public ClienteResponse reactivarCliente(Long id) {
+
+        Cliente cliente = obtenerClienteBloqueado(id);
+
+        if (Boolean.TRUE.equals(cliente.getActivo())) {
+            return mapper.toResponse(cliente);
+        }
+
+        cliente.setActivo(true);
+
+        return mapper.toResponse(
+                repository.save(cliente)
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ClienteResponse> buscarCoincidencias(
+            String nombre,
+            String apellido
+    ) {
+
+        String nombreNormalizado = normalizarTexto(nombre);
+        String apellidoNormalizado = normalizarTexto(apellido);
+
+        if (nombreNormalizado == null ||
+                apellidoNormalizado == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "El nombre y apellido son obligatorios"
+            );
+        }
+
+        return mapper.toResponseList(
+                repository.findByActivoTrueAndNombreIgnoreCaseAndApellidoIgnoreCase(
+                        nombreNormalizado,
+                        apellidoNormalizado
+                )
+        );
+    }
+
+    private Cliente obtenerClienteBloqueado(Long id) {
+
+        return repository.findOneById(id)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Cliente no encontrado"
                 ));
     }
 
-    @Override
-    @Transactional
-    public Cliente crearCliente(Cliente cliente) {
-        cliente.setId(null);
-
-        normalizar(cliente);
-        validarDocumento(cliente);
-        validarDuplicados(cliente, null);
-
-        return repository.save(cliente);
-    }
-
-    @Override
-    @Transactional
-    public Cliente actualizarCliente(Long id, Cliente cambios) {
-        Cliente cliente = obtenerCliente(id);
-
-        cambios.setId(id);
-        normalizar(cambios);
-        validarDocumento(cambios);
-        validarDuplicados(cambios, id);
-
-        cliente.setNombre(cambios.getNombre());
-        cliente.setApellido(cambios.getApellido());
-        cliente.setTipoDocumento(cambios.getTipoDocumento());
-        cliente.setNumeroDocumento(cambios.getNumeroDocumento());
-        cliente.setEmail(cambios.getEmail());
-        cliente.setTelefono(cambios.getTelefono());
-        cliente.setDireccion(cambios.getDireccion());
-
-        if (cambios.getActivo() != null) {
-            cliente.setActivo(cambios.getActivo());
-        }
-
-        return repository.save(cliente);
-    }
-
-    @Override
-    @Transactional
-    public void eliminarCliente(Long id) {
-        repository.delete(obtenerCliente(id));
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public Cliente obtenerClientePorDocumento(String tipoDocumento, String numeroDocumento) {
-        if (tipoDocumento == null || numeroDocumento == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Tipo y numero de documento son obligatorios"
-            );
-        }
-        Cliente encontrado = repository.findByTipoDocumentoAndNumeroDocumento(
-                tipoDocumento.toUpperCase(java.util.Locale.ROOT),
-                numeroDocumento.trim()
-        );
-        if (encontrado == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_FOUND,
-                    "Cliente no encontrado con documento " + tipoDocumento + " " + numeroDocumento
-            );
-        }
-        return encontrado;
-    }
-
     private void normalizar(Cliente cliente) {
-        String nombre = nullable(cliente.getNombre());
 
-        if (nombre == null) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "El nombre es obligatorio"
-            );
-        }
-
-        cliente.setNombre(nombre);
-        cliente.setApellido(nullable(cliente.getApellido()));
-
-        String tipo = nullable(cliente.getTipoDocumento());
-
-        cliente.setTipoDocumento(
-                tipo == null ? "DNI" : tipo.toUpperCase(Locale.ROOT)
+        cliente.setNombre(
+                normalizarTexto(cliente.getNombre())
         );
 
-        cliente.setNumeroDocumento(
-                nullable(cliente.getNumeroDocumento())
+        cliente.setApellido(
+                normalizarTexto(cliente.getApellido())
         );
 
-        cliente.setEmail(nullable(cliente.getEmail()));
-
-        if (cliente.getEmail() != null) {
-            cliente.setEmail(
-                    cliente.getEmail().toLowerCase(Locale.ROOT)
-            );
-        }
-
-        cliente.setTelefono(nullable(cliente.getTelefono()));
-        cliente.setDireccion(nullable(cliente.getDireccion()));
-
-        if (cliente.getActivo() == null) {
-            cliente.setActivo(true);
-        }
+        cliente.setTelefono(
+                normalizarTexto(cliente.getTelefono())
+        );
     }
 
-    private void validarDocumento(Cliente cliente) {
-        String tipo = cliente.getTipoDocumento();
-        String numero = cliente.getNumeroDocumento();
+    private String normalizarTexto(String valor) {
 
-        if (numero == null) {
-            if ("RUC".equals(tipo)) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "El RUC es obligatorio"
-                );
-            }
-            return;
+        if (valor == null || valor.isBlank()) {
+            return null;
         }
 
-        if ("DNI".equals(tipo)) {
-            if (!numero.matches("\\d{8}")) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "El DNI debe tener exactamente 8 digitos"
-                );
-            }
-        }
-
-        if ("RUC".equals(tipo)) {
-            if (!numero.matches("\\d{11}")) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "El RUC debe tener exactamente 11 digitos"
-                );
-            }
-
-            if (!validarRucPeruano(numero)) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "El RUC tiene un digito verificador incorrecto"
-                );
-            }
-        }
-    }
-
-    private boolean validarRucPeruano(String ruc) {
-        if (ruc == null || !ruc.matches("\\d{11}")) {
-            return false;
-        }
-
-        String prefijo = ruc.substring(0, 2);
-
-        if (!prefijo.equals("10")
-                && !prefijo.equals("15")
-                && !prefijo.equals("16")
-                && !prefijo.equals("17")
-                && !prefijo.equals("20")) {
-            return false;
-        }
-
-        int[] factores = {5, 4, 3, 2, 7, 6, 5, 4, 3, 2};
-
-        int suma = 0;
-
-        for (int i = 0; i < factores.length; i++) {
-            int digito = Character.digit(ruc.charAt(i), 10);
-            suma += digito * factores[i];
-        }
-
-        int residuo = suma % 11;
-        int verificador = 11 - residuo;
-
-        if (verificador == 10) {
-            verificador = 0;
-        } else if (verificador == 11) {
-            verificador = 1;
-        }
-
-        int ultimoDigito = Character.digit(ruc.charAt(10), 10);
-
-        return verificador == ultimoDigito;
-    }
-
-    private void validarDuplicados(Cliente cliente, Long id) {
-        if (cliente.getEmail() != null) {
-            boolean existe = id == null
-                    ? repository.existsByEmailIgnoreCase(cliente.getEmail())
-                    : repository.existsByEmailIgnoreCaseAndIdNot(
-                    cliente.getEmail(), id
-            );
-
-            if (existe) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "El correo ya esta registrado"
-                );
-            }
-        }
-
-        if (cliente.getNumeroDocumento() != null) {
-            boolean existe = id == null
-                    ? repository.existsByNumeroDocumento(
-                    cliente.getNumeroDocumento()
-            )
-                    : repository.existsByNumeroDocumentoAndIdNot(
-                    cliente.getNumeroDocumento(), id
-            );
-
-            if (existe) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT,
-                        "El documento ya esta registrado"
-                );
-            }
-        }
-    }
-
-    private String nullable(String value) {
-        return value == null || value.isBlank()
-                ? null
-                : value.trim();
+        return valor.strip().replaceAll("\\s+", " ");
     }
 }

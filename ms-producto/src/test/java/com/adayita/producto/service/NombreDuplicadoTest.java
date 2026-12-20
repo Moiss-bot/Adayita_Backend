@@ -1,9 +1,13 @@
 package com.adayita.producto.service;
 
+import com.adayita.producto.dto.ProductoRequest;
+import com.adayita.producto.mapper.ProductoMapper;
 import com.adayita.producto.model.Producto;
 import com.adayita.producto.repository.ProductoRepository;
+
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.mapstruct.factory.Mappers;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -13,54 +17,127 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-/** T06: bloqueo de artículos con nombre repetido. */
 class NombreDuplicadoTest {
+
+    private ProductoRepository repository;
+    private ProductoServiceImpl service;
+
+    @BeforeEach
+    void configurar() {
+
+        repository = mock(ProductoRepository.class);
+
+        ProductoMapper mapper =
+                Mappers.getMapper(ProductoMapper.class);
+
+        service = new ProductoServiceImpl(repository, mapper);
+    }
 
     @Test
     void crearConNombreRepetidoSeRechaza() {
-        var repo = mock(ProductoRepository.class);
-        when(repo.existsByNombreIgnoreCase("Cuaderno A4")).thenReturn(true);
-        var ex = assertThrows(ResponseStatusException.class,
-                () -> new ProductoServiceImpl(repo, null, null, mock(JdbcTemplate.class)).crearProducto(producto("  Cuaderno A4 ")));
+
+        when(repository.existsByNombreIgnoreCase("Pollo entero"))
+                .thenReturn(true);
+
+        var ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.crearProducto(
+                        request("  Pollo entero ")
+                )
+        );
+
         assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
-        verify(repo, never()).save(any());
+
+        verify(repository, never()).save(any());
     }
 
     @Test
     void crearConNombreNuevoSeGuardaSinEspaciosExtra() {
-        var repo = mock(ProductoRepository.class);
-        when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
-        var guardado = new ProductoServiceImpl(repo, null, null, mock(JdbcTemplate.class)).crearProducto(producto("  Cuaderno    A5 "));
-        assertEquals("Cuaderno A5", guardado.getNombre());
+
+        when(repository.save(any(Producto.class)))
+                .thenAnswer(i -> i.getArgument(0));
+
+        var resultado = service.crearProducto(
+                request("  Pollo    entero ")
+        );
+
+        assertEquals("Pollo entero", resultado.nombre());
     }
 
     @Test
-    void editarSinCambiarNombreNoValidaDuplicado() {
-        var repo = mock(ProductoRepository.class);
-        var actual = producto("Cuaderno prueba 01");
-        when(repo.findByIdForUpdate(1L)).thenReturn(Optional.of(actual));
-        when(repo.save(any())).thenAnswer(i -> i.getArgument(0));
-        new ProductoServiceImpl(repo, null, null, mock(JdbcTemplate.class)).actualizarProducto(1L, producto("Cuaderno prueba 01"));
-        verify(repo, never()).existsByNombreIgnoreCaseAndIdNot(any(), any());
+    void editarSinCambiarNombreDebePermitirse() {
+
+        Producto actual = producto("Pollo entero");
+
+        when(repository.findOneById(1L))
+                .thenReturn(Optional.of(actual));
+
+        when(repository.existsByNombreIgnoreCaseAndIdNot(
+                "Pollo entero", 1L
+        )).thenReturn(false);
+
+        when(repository.save(any(Producto.class)))
+                .thenAnswer(i -> i.getArgument(0));
+
+        var resultado = service.actualizarProducto(
+                1L,
+                request("Pollo entero")
+        );
+
+        assertEquals("Pollo entero", resultado.nombre());
+
+        verify(repository)
+                .existsByNombreIgnoreCaseAndIdNot(
+                        "Pollo entero", 1L
+                );
     }
 
     @Test
     void renombrarAUnNombreExistenteSeRechaza() {
-        var repo = mock(ProductoRepository.class);
-        when(repo.findByIdForUpdate(1L)).thenReturn(Optional.of(producto("Lápiz HB")));
-        when(repo.existsByNombreIgnoreCaseAndIdNot("Lapicero azul", 1L)).thenReturn(true);
-        assertThrows(ResponseStatusException.class,
-                () -> new ProductoServiceImpl(repo, null, null, mock(JdbcTemplate.class)).actualizarProducto(1L, producto("Lapicero azul")));
-        verify(repo, never()).save(any());
+
+        when(repository.findOneById(1L))
+                .thenReturn(Optional.of(
+                        producto("Pollo entero")
+                ));
+
+        when(repository.existsByNombreIgnoreCaseAndIdNot(
+                "Medio pollo", 1L
+        )).thenReturn(true);
+
+        var ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.actualizarProducto(
+                        1L,
+                        request("Medio pollo")
+                )
+        );
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+
+        verify(repository, never()).save(any());
+    }
+
+    private ProductoRequest request(String nombre) {
+
+        return new ProductoRequest(
+                nombre,
+                "Pollo a la brasa",
+                new BigDecimal("50.00"),
+                4
+        );
     }
 
     private Producto producto(String nombre) {
-        var p = new Producto();
-        p.setNombre(nombre);
-        p.setDescripcion("Prueba");
-        p.setPrecio(new BigDecimal("2.50"));
-        p.setStock(10);
-        p.setActivo(true);
-        return p;
+
+        Producto producto = new Producto();
+
+        producto.setId(1L);
+        producto.setNombre(nombre);
+        producto.setDescripcion("Pollo a la brasa");
+        producto.setPrecio(new BigDecimal("50.00"));
+        producto.setCuartosPollo(4);
+        producto.setActivo(true);
+
+        return producto;
     }
 }

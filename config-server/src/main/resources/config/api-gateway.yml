@@ -6,47 +6,120 @@ spring:
     gateway:
       server:
         webflux:
+
           discovery:
             locator:
               enabled: false
 
+          default-filters:
+            - RemoveRequestHeader=X-Internal-Token
+            - RemoveRequestHeader=X-Caja-Internal-Token
+
           routes:
+
+            # AUTENTICACION
+
             - id: ms-auth
               uri: lb://ms-auth
               predicates:
                 - Path=/api/auth/**
+
+            # PRODUCTOS
 
             - id: ms-producto
               uri: lb://ms-producto
               predicates:
                 - Path=/api/productos/**
 
+            # INVENTARIO
+
             - id: ms-inventario
               uri: lb://ms-inventario
               predicates:
                 - Path=/api/inventario/**
+
+            # CLIENTES
 
             - id: ms-cliente
               uri: lb://ms-cliente
               predicates:
                 - Path=/api/clientes/**
 
+            # VENTAS
+
             - id: ms-ventas
               uri: lb://ms-ventas
               predicates:
                 - Path=/api/ventas/**
+
+            # CAJA
 
             - id: ms-caja
               uri: lb://ms-caja
               predicates:
                 - Path=/api/caja/**
 
+            # DOCUMENTACION SWAGGER
+
+            - id: swagger-auth
+              uri: lb://ms-auth
+              predicates:
+                - Path=/docs/auth
+                - Method=GET
+              filters:
+                - SetPath=/api-docs
+
+            - id: swagger-producto
+              uri: lb://ms-producto
+              predicates:
+                - Path=/docs/productos
+                - Method=GET
+              filters:
+                - SetPath=/api-docs
+
+            - id: swagger-inventario
+              uri: lb://ms-inventario
+              predicates:
+                - Path=/docs/inventario
+                - Method=GET
+              filters:
+                - SetPath=/api-docs
+
+            - id: swagger-cliente
+              uri: lb://ms-cliente
+              predicates:
+                - Path=/docs/clientes
+                - Method=GET
+              filters:
+                - SetPath=/api-docs
+
+            - id: swagger-ventas
+              uri: lb://ms-ventas
+              predicates:
+                - Path=/docs/ventas
+                - Method=GET
+              filters:
+                - SetPath=/api-docs
+
+            - id: swagger-caja
+              uri: lb://ms-caja
+              predicates:
+                - Path=/docs/caja
+                - Method=GET
+              filters:
+                - SetPath=/api-docs
+
+          # CONFIGURACION CORS
+
           globalcors:
             add-to-simple-url-handler-mapping: true
+
             cors-configurations:
               '[/**]':
+
                 allowed-origins:
                   - ${FRONTEND_URL:http://localhost:4200}
+
                 allowed-methods:
                   - GET
                   - POST
@@ -54,10 +127,17 @@ spring:
                   - PATCH
                   - DELETE
                   - OPTIONS
+
                 allowed-headers:
                   - Authorization
                   - Content-Type
                   - Accept
+
+                exposed-headers:
+                  - Content-Disposition
+
+                allow-credentials: false
+
                 max-age: 3600
 
 jwt:
@@ -73,3 +153,42 @@ eureka:
       defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
     fetch-registry: true
     register-with-eureka: true
+
+# SWAGGER CENTRALIZADO
+
+springdoc:
+
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+    path: /api-docs
+
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+    path: /swagger-ui.html
+
+    disable-swagger-default-url: true
+
+    operations-sorter: alpha
+    tags-sorter: alpha
+
+    urls-primary-name: Autenticacion
+
+    urls:
+
+      - name: Autenticacion
+        url: /docs/auth
+
+      - name: Productos
+        url: /docs/productos
+
+      - name: Inventario
+        url: /docs/inventario
+
+      - name: Clientes
+        url: /docs/clientes
+
+      - name: Ventas
+        url: /docs/ventas
+
+      - name: Caja
+        url: /docs/caja

@@ -1,6 +1,8 @@
 package com.adayita.inventario.security;
 
 import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -25,7 +27,8 @@ public class JwtAuthenticationFilter
 
     private static final Logger log =
             LoggerFactory.getLogger(
-                    JwtAuthenticationFilter.class);
+                    JwtAuthenticationFilter.class
+            );
 
     private final JwtService jwtService;
 
@@ -43,11 +46,9 @@ public class JwtAuthenticationFilter
         String header =
                 request.getHeader(HttpHeaders.AUTHORIZATION);
 
-        if (header == null || !header.startsWith("Bearer ")) {
-
-            log.warn("JWT: encabezado Bearer ausente");
-
-        } else if (SecurityContextHolder.getContext()
+        if (header != null
+                && header.startsWith("Bearer ")
+                && SecurityContextHolder.getContext()
                 .getAuthentication() == null) {
 
             try {
@@ -56,55 +57,35 @@ public class JwtAuthenticationFilter
 
                 Claims claims = jwtService.parse(token);
 
-                String username = claims.getSubject();
+                Long usuarioId = claims.get("uid", Long.class);
                 String role = claims.get("role", String.class);
 
-                if (role != null && !role.startsWith("ROLE_")) {
-                    role = "ROLE_" + role;
-                }
+                UsernamePasswordAuthenticationToken auth =
+                        new UsernamePasswordAuthenticationToken(
+                                usuarioId,
+                                null,
+                                List.of(
+                                        new SimpleGrantedAuthority(role)
+                                )
+                        );
 
-                boolean rolValido =
-                        "ROLE_ADMIN".equals(role)
-                                || "ROLE_VENDEDOR".equals(role);
+                SecurityContextHolder.getContext()
+                        .setAuthentication(auth);
 
-                log.info(
-                        "JWT: firma valida, rol reconocido: {}, admin: {}",
-                        rolValido,
-                        "ROLE_ADMIN".equals(role)
+                log.debug(
+                        "JWT: autenticación correcta, usuarioId: {}, rol: {}",
+                        usuarioId,
+                        role
                 );
 
-                if (username != null
-                        && !username.isBlank()
-                        && rolValido) {
-
-                    UsernamePasswordAuthenticationToken auth =
-                            new UsernamePasswordAuthenticationToken(
-                                    username,
-                                    null,
-                                    List.of(
-                                            new SimpleGrantedAuthority(role)
-                                    )
-                            );
-
-                    SecurityContextHolder.getContext()
-                            .setAuthentication(auth);
-
-                    log.info("JWT: autenticacion correcta");
-
-                } else {
-
-                    log.warn(
-                            "JWT: usuario o rol no admitido");
-                }
-
-            } catch (Exception ex) {
-
-                log.warn(
-                        "JWT: validacion fallida - {}",
-                        ex.getClass().getSimpleName()
-                );
+            } catch (JwtException | IllegalArgumentException ex) {
 
                 SecurityContextHolder.clearContext();
+
+                log.debug(
+                        "JWT: validación fallida - {}",
+                        ex.getClass().getSimpleName()
+                );
             }
         }
 

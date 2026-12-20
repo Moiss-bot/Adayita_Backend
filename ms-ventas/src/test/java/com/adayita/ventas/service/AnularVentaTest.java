@@ -1,69 +1,99 @@
 package com.adayita.ventas.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.adayita.ventas.client.ClienteClient;
+import com.adayita.ventas.client.InventarioClient;
 import com.adayita.ventas.client.ProductoClient;
-import com.adayita.ventas.model.EstadoVenta;
-import com.adayita.ventas.model.Venta;
-import com.adayita.ventas.model.VentaDetalle;
+import com.adayita.ventas.dto.AnularVentaRequest;
+import com.adayita.ventas.mapper.VentaMapper;
+import com.adayita.ventas.repository.PagoRepository;
 import com.adayita.ventas.repository.VentaRepository;
-import org.junit.jupiter.api.Test;
 
-import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-/**
- * La venta anulada debe poder serializarse (el detalle viene cargado por el
- * repositorio). Antes, sin EntityGraph en findLockedById, la coleccion
- * "detalles" quedaba lazy y Jackson fallaba con LazyInitializationException.
- */
 class AnularVentaTest {
 
     @Test
-    void anulaVentaYDevuelveElDetalleCargado() {
-        var repo = mock(VentaRepository.class);
-        var productos = mock(ProductoClient.class);
-        var venta = ventaConDetalle();
+    void noDebeModificarDatosSiAnulacionNoEstaImplementada() {
 
-        when(repo.findLockedById(1L)).thenReturn(Optional.of(venta));
-        when(repo.save(any(Venta.class))).thenAnswer(i -> i.getArgument(0));
+        VentaRepository ventaRepository =
+                mock(VentaRepository.class);
 
-        var resultado = new VentaServiceImpl(repo, null, productos, new ObjectMapper(), null, null, null, null)
-                .anularVenta(1L);
+        PagoRepository pagoRepository =
+                mock(PagoRepository.class);
 
-        assertEquals(EstadoVenta.ANULADA, resultado.getEstado());
-        assertEquals(1, resultado.getDetalles().size());
-        assertEquals(2, resultado.getDetalles().get(0).getCantidad());
-        verify(productos).reponerStock(10L, 2);
-    }
+        ClienteClient clienteClient =
+                mock(ClienteClient.class);
 
-    @Test
-    void noReponeStockSiLaVentaYaEstaAnulada() {
-        var repo = mock(VentaRepository.class);
-        var productos = mock(ProductoClient.class);
-        var venta = ventaConDetalle();
-        venta.setEstado(EstadoVenta.ANULADA);
+        ProductoClient productoClient =
+                mock(ProductoClient.class);
 
-        when(repo.findLockedById(1L)).thenReturn(Optional.of(venta));
+        InventarioClient inventarioClient =
+                mock(InventarioClient.class);
 
-        var resultado = new VentaServiceImpl(repo, null, productos, new ObjectMapper(), null, null, null, null)
-                .anularVenta(1L);
+        VentaMapper mapper =
+                mock(VentaMapper.class);
 
-        assertEquals(EstadoVenta.ANULADA, resultado.getEstado());
-        verify(productos, never()).reponerStock(anyLong(), anyInt());
-    }
+        VentaRequestHashService hashService =
+                mock(VentaRequestHashService.class);
 
-    private Venta ventaConDetalle() {
-        var venta = new Venta();
-        venta.setId(1L);
-        venta.setEstado(EstadoVenta.EMITIDA);
-        venta.setEstadoPago("PENDIENTE");
+        VentaOperacionService operacionService =
+                mock(VentaOperacionService.class);
 
-        var detalle = new VentaDetalle();
-        detalle.setProductoId(10L);
-        detalle.setCantidad(2);
-        venta.agregarDetalle(detalle);
-        return venta;
+        VentaPersistenciaService persistencia =
+                mock(VentaPersistenciaService.class);
+
+        InventarioReconciliacionService reconciliacion =
+                mock(InventarioReconciliacionService.class);
+
+        VentaServiceImpl service = new VentaServiceImpl(
+                ventaRepository,
+                pagoRepository,
+                clienteClient,
+                productoClient,
+                inventarioClient,
+                mapper,
+                hashService,
+                operacionService,
+                persistencia,
+                reconciliacion
+        );
+
+        AnularVentaRequest request =
+                new AnularVentaRequest(
+                        UUID.randomUUID(),
+                        "Pedido cancelado",
+                        true
+                );
+
+        ResponseStatusException error = assertThrows(
+                ResponseStatusException.class,
+                () -> service.anularVenta(
+                        1L,
+                        request,
+                        1L,
+                        "admin",
+                        "Bearer token-prueba"
+                )
+        );
+
+        assertEquals(
+                HttpStatus.NOT_IMPLEMENTED,
+                error.getStatusCode()
+        );
+
+        verifyNoInteractions(
+                ventaRepository,
+                pagoRepository,
+                inventarioClient,
+                persistencia,
+                reconciliacion
+        );
     }
 }

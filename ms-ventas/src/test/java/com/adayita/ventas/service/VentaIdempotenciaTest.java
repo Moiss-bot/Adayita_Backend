@@ -1,399 +1,235 @@
 package com.adayita.ventas.service;
 
 import com.adayita.ventas.model.EstadoVentaOperacion;
-import com.adayita.ventas.model.TipoComprobante;
-import com.adayita.ventas.model.Venta;
 import com.adayita.ventas.model.VentaOperacion;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.adayita.ventas.client.ClienteClient;
-import com.adayita.ventas.client.ProductoClient;
+import com.adayita.ventas.repository.VentaOperacionRepository;
+
 import com.adayita.ventas.dto.CrearVentaRequest;
 import com.adayita.ventas.dto.DetalleVentaRequest;
-import com.adayita.ventas.dto.ProductoDTO;
-import com.libreria.ventas.model.*;
-import com.adayita.ventas.repository.VentaRepository;
-import org.springframework.test.util.ReflectionTestUtils;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class VentaIdempotenciaTest {
 
-    private VentaRepository repository;
-    private ClienteClient clienteClient;
-    private ProductoClient productoClient;
-    private VentaOperacionService operacionService;
-    private VentaPersistenciaService persistenciaService;
-    private VentaServiceImpl servicio;
+    private VentaOperacionRepository repository;
+    private VentaOperacionInsercionService insercion;
+    private VentaOperacionService service;
+    private VentaRequestHashService hashService;
+
+    private UUID clave;
+
+    private static final String HASH = "a".repeat(64);
+    private static final String OTRO_HASH = "b".repeat(64);
 
     @BeforeEach
     void configurar() {
 
-        repository = mock(VentaRepository.class);
-        clienteClient = mock(ClienteClient.class);
-        productoClient = mock(ProductoClient.class);
+        repository = mock(VentaOperacionRepository.class);
 
-        operacionService =
-                mock(VentaOperacionService.class);
-
-        persistenciaService =
-                mock(VentaPersistenciaService.class);
-
-        servicio = new VentaServiceImpl(
-                repository,
-                clienteClient,
-                productoClient,
-                new ObjectMapper(),
-                operacionService,
-                new VentaRequestHashService(),
-                persistenciaService
+        insercion = mock(
+                VentaOperacionInsercionService.class
         );
+
+        service = new VentaOperacionService(
+                repository,
+                insercion
+        );
+
+        hashService = new VentaRequestHashService(
+                new ObjectMapper()
+        );
+
+        clave = UUID.randomUUID();
     }
 
-    private CrearVentaRequest crearSolicitud() {
+    private VentaOperacion crearOperacion() {
 
-        CrearVentaRequest request =
-                new CrearVentaRequest();
+        VentaOperacion operacion = new VentaOperacion();
 
-        request.setIdempotencyKey(
-                "VENTA-TEST-001");
-
-        request.setTipoComprobante(
-                TipoComprobante.BOLETA);
-
-        DetalleVentaRequest detalle =
-                new DetalleVentaRequest();
-
-        detalle.setProductoId(10L);
-        detalle.setCantidad(2);
-
-        request.setDetalles(List.of(detalle));
-
-        return request;
-    }
-
-    private VentaOperacion crearOperacion(
-            EstadoVentaOperacion estado
-    ) {
-
-        VentaOperacion operacion =
-                new VentaOperacion();
-
-        ReflectionTestUtils.setField(operacion, "id", 1L);
-        operacion.setEstado(estado);
-        operacion.setIdempotencyKey(
-                "VENTA-TEST-001");
+        operacion.setOperationKey(clave);
+        operacion.setRequestHash(HASH);
+        operacion.setUsuarioId(1L);
+        operacion.setEstado(EstadoVentaOperacion.EN_PROCESO);
+        operacion.setInventarioOperationKey(UUID.randomUUID());
 
         return operacion;
     }
 
     @Test
-    void debeDevolverVentaExistenteSinDescontarStock() {
+    void debeReservarNuevaOperacion() {
 
-        CrearVentaRequest request = crearSolicitud();
+        VentaOperacion operacion = crearOperacion();
 
-        VentaOperacion operacion = crearOperacion(
-                EstadoVentaOperacion.COMPLETADA
-        );
+        when(repository.findByOperationKey(clave))
+                .thenReturn(Optional.empty());
 
-        operacion.setVentaId(25L);
+        when(insercion.insertar(clave, HASH, 1L))
+                .thenReturn(operacion);
 
-        Venta existente = new Venta();
-        existente.setId(25L);
+        ResultadoReservaVenta resultado =
+                service.reservarConResultado(
+                        clave,
+                        HASH,
+                        1L
+                );
 
-        when(operacionService.reservarConResultado(
-                eq("VENTA-TEST-001"),
-                anyString()
-        )).thenReturn(
-                new ResultadoReservaVenta(
-                        operacion, false)
-        );
+        assertTrue(resultado.nueva());
+        assertSame(operacion, resultado.operacion());
 
-        when(repository.findOneById(25L))
-                .thenReturn(Optional.of(existente));
-
-        Venta resultado =
-                servicio.crearVenta(request);
-
-        assertEquals(25L, resultado.getId());
-
-        verifyNoInteractions(productoClient);
-        verifyNoInteractions(persistenciaService);
-
-        System.out.println(
-                "OK: VENTA DUPLICADA BLOQUEADA");
+        verify(insercion).insertar(clave, HASH, 1L);
     }
 
     @Test
-    void debeBloquearOperacionEnProceso() {
+    void debeReutilizarOperacionExistente() {
 
-        VentaOperacion operacion = crearOperacion(
-                EstadoVentaOperacion.EN_PROCESO
-        );
+        VentaOperacion operacion = crearOperacion();
 
-        when(operacionService.reservarConResultado(
-                anyString(),
-                anyString()
-        )).thenReturn(
-                new ResultadoReservaVenta(
-                        operacion, false)
-        );
+        when(repository.findByOperationKey(clave))
+                .thenReturn(Optional.of(operacion));
 
-        when(persistenciaService.buscarPorIdempotencyKey(
-                "VENTA-TEST-001"
-        )).thenReturn(Optional.empty());
-        assertThrows(
+        ResultadoReservaVenta resultado =
+                service.reservarConResultado(
+                        clave,
+                        HASH,
+                        1L
+                );
+
+        assertFalse(resultado.nueva());
+        assertSame(operacion, resultado.operacion());
+
+        verifyNoInteractions(insercion);
+    }
+
+    @Test
+    void debeRechazarMismaClaveConOtraVenta() {
+
+        when(repository.findByOperationKey(clave))
+                .thenReturn(Optional.of(crearOperacion()));
+
+        ResponseStatusException error = assertThrows(
                 ResponseStatusException.class,
-                () -> servicio.crearVenta(crearSolicitud())
+                () -> service.reservarConResultado(
+                        clave,
+                        OTRO_HASH,
+                        1L
+                )
         );
-
-        verifyNoInteractions(productoClient);
-        verify(persistenciaService, never())
-                .guardarVenta(
-                        any(Venta.class),
-                        anyString()
-                );
-
-        System.out.println(
-                "OK: OPERACION SIMULTANEA BLOQUEADA");
-    }
-
-    @Test
-    void debeBloquearOperacionEnRevision() {
-
-        VentaOperacion operacion = crearOperacion(
-                EstadoVentaOperacion.REQUIERE_REVISION
-        );
-
-        when(operacionService.reservarConResultado(
-                anyString(),
-                anyString()
-        )).thenReturn(
-                new ResultadoReservaVenta(
-                        operacion, false)
-        );
-
-        when(persistenciaService.buscarPorIdempotencyKey(
-                "VENTA-TEST-001"
-        )).thenReturn(Optional.empty());
-
-        assertThrows(
-                ResponseStatusException.class,
-                () -> servicio.crearVenta(crearSolicitud())
-        );
-
-        verifyNoInteractions(productoClient);
-
-        verify(persistenciaService, times(1))
-                .buscarPorIdempotencyKey(
-                        "VENTA-TEST-001"
-                );
-
-        verify(persistenciaService, never())
-                .guardarVenta(
-                        any(Venta.class),
-                        anyString()
-                );
-
-        System.out.println(
-                "OK: OPERACION EN REVISION BLOQUEADA");
-    }
-
-
-    @Test
-    void debeRegistrarVentaNuevaUnaSolaVez() {
-
-        VentaOperacion operacion = crearOperacion(
-                EstadoVentaOperacion.EN_PROCESO
-        );
-
-        when(operacionService.reservarConResultado(
-                anyString(),
-                anyString()
-        )).thenReturn(
-                new ResultadoReservaVenta(
-                        operacion, true)
-        );
-
-        ProductoDTO producto = new ProductoDTO();
-
-        producto.setId(10L);
-        producto.setNombre("Cuaderno de prueba");
-        producto.setPrecio(new BigDecimal("5.00"));
-        producto.setStock(100);
-        producto.setActivo(true);
-        producto.setAfectacionIgv("GRAVADO");
-
-        when(productoClient.obtenerProducto(10L))
-                .thenReturn(producto);
-
-        when(persistenciaService.guardarVenta(
-                any(Venta.class),
-                eq("VENTA-TEST-001")
-        )).thenAnswer(invocacion -> {
-
-            Venta venta = invocacion.getArgument(0);
-
-            venta.setId(25L);
-            venta.setNumero("00000025");
-
-            return venta;
-        });
-
-        Venta resultado =
-                servicio.crearVenta(crearSolicitud());
-
-        assertEquals(25L, resultado.getId());
 
         assertEquals(
-                new BigDecimal("10.00"),
-                resultado.getTotal()
+                HttpStatus.CONFLICT,
+                error.getStatusCode()
         );
 
-        verify(productoClient, times(1))
-                .descontarStockIdempotente(
-                        10L,
-                        2,
-                        "VENTA-1-10"
-                );
-
-        verify(persistenciaService, times(1))
-                .guardarVenta(
-                        any(Venta.class),
-                        eq("VENTA-TEST-001")
-                );
-
-        verify(operacionService, times(1))
-                .completar(1L, 25L);
-
-        System.out.println(
-                "OK: VENTA NUEVA REGISTRADA UNA SOLA VEZ");
+        verifyNoInteractions(insercion);
     }
 
     @Test
-    void debeDetectarCambioEnLaSolicitud() {
+    void debeRechazarOperacionDeOtroTrabajador() {
 
-        VentaRequestHashService hashService =
-                new VentaRequestHashService();
+        when(repository.findByOperationKey(clave))
+                .thenReturn(Optional.of(crearOperacion()));
 
-        CrearVentaRequest primera =
-                crearSolicitud();
+        assertThrows(
+                ResponseStatusException.class,
+                () -> service.reservarConResultado(
+                        clave,
+                        HASH,
+                        2L
+                )
+        );
 
-        CrearVentaRequest segunda =
-                crearSolicitud();
+        verifyNoInteractions(insercion);
+    }
 
-        segunda.getDetalles()
-                .get(0).setCantidad(5);
+    @Test
+    void debeGenerarMismoHashSinImportarOrdenDeProductos() {
+
+        CrearVentaRequest primera = new CrearVentaRequest(
+                clave,
+                1L,
+                List.of(
+                        new DetalleVentaRequest(1L, 2),
+                        new DetalleVentaRequest(2L, 1)
+                ),
+                List.of()
+        );
+
+        CrearVentaRequest segunda = new CrearVentaRequest(
+                clave,
+                1L,
+                List.of(
+                        new DetalleVentaRequest(2L, 1),
+                        new DetalleVentaRequest(1L, 2)
+                ),
+                List.of()
+        );
+
+        assertEquals(
+                hashService.generarHash(primera),
+                hashService.generarHash(segunda)
+        );
+    }
+
+    @Test
+    void debeGenerarHashDiferenteSiCambiaCantidad() {
+
+        CrearVentaRequest primera = new CrearVentaRequest(
+                clave,
+                1L,
+                List.of(new DetalleVentaRequest(1L, 1)),
+                List.of()
+        );
+
+        CrearVentaRequest segunda = new CrearVentaRequest(
+                clave,
+                1L,
+                List.of(new DetalleVentaRequest(1L, 2)),
+                List.of()
+        );
 
         assertNotEquals(
-                hashService.calcular(primera),
-                hashService.calcular(segunda)
+                hashService.generarHash(primera),
+                hashService.generarHash(segunda)
         );
-
-        System.out.println(
-                "OK: CAMBIO DE SOLICITUD DETECTADO");
     }
 
     @Test
-    void debeRecuperarVentaGuardadaTrasInterrupcion() {
+    void debeReconocerProductosRepetidosEquivalentes() {
 
-        VentaOperacion operacion = crearOperacion(
-                EstadoVentaOperacion.EN_PROCESO
+        CrearVentaRequest primera = new CrearVentaRequest(
+                clave,
+                1L,
+                List.of(
+                        new DetalleVentaRequest(1L, 1),
+                        new DetalleVentaRequest(1L, 2)
+                ),
+                List.of()
         );
 
-        Venta guardada = new Venta();
-
-        guardada.setId(25L);
-        guardada.setNumero("00000025");
-
-        when(operacionService.reservarConResultado(
-                anyString(),
-                anyString()
-        )).thenReturn(
-                new ResultadoReservaVenta(
-                        operacion, false)
+        CrearVentaRequest segunda = new CrearVentaRequest(
+                clave,
+                1L,
+                List.of(
+                        new DetalleVentaRequest(1L, 3)
+                ),
+                List.of()
         );
 
-        when(persistenciaService.buscarPorIdempotencyKey(
-                "VENTA-TEST-001"
-        )).thenReturn(Optional.of(guardada));
-
-        when(repository.findOneById(25L))
-                .thenReturn(Optional.of(guardada));
-
-        Venta resultado =
-                servicio.crearVenta(crearSolicitud());
-
-        assertEquals(25L, resultado.getId());
-
-        verifyNoInteractions(productoClient);
-
-        verify(persistenciaService, never())
-                .guardarVenta(
-                        any(Venta.class),
-                        anyString()
-                );
-
-        verify(operacionService)
-                .completar(1L, 25L);
-
-        System.out.println(
-                "OK: VENTA INTERRUMPIDA RECUPERADA");
+        assertEquals(
+                hashService.generarHash(primera),
+                hashService.generarHash(segunda)
+        );
     }
-
-    @Test
-    void debeRecuperarVentaGuardadaEnRevision() {
-
-        VentaOperacion operacion = crearOperacion(
-                EstadoVentaOperacion.REQUIERE_REVISION
-        );
-
-        Venta guardada = new Venta();
-
-        guardada.setId(30L);
-        guardada.setNumero("00000030");
-
-        when(operacionService.reservarConResultado(
-                anyString(),
-                anyString()
-        )).thenReturn(
-                new ResultadoReservaVenta(
-                        operacion, false)
-        );
-
-        when(persistenciaService.buscarPorIdempotencyKey(
-                "VENTA-TEST-001"
-        )).thenReturn(Optional.of(guardada));
-
-        when(repository.findOneById(30L))
-                .thenReturn(Optional.of(guardada));
-
-        Venta resultado =
-                servicio.crearVenta(crearSolicitud());
-
-        assertEquals(30L, resultado.getId());
-
-        verifyNoInteractions(productoClient);
-
-        verify(persistenciaService, never())
-                .guardarVenta(
-                        any(Venta.class),
-                        anyString()
-                );
-
-        verify(operacionService)
-                .completar(1L, 30L);
-
-        System.out.println(
-                "OK: VENTA EN REVISION RECUPERADA");
-    }
-
 }

@@ -11,6 +11,9 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Objects;
+import java.util.UUID;
+
 @Service
 public class VentaOperacionService {
 
@@ -19,45 +22,45 @@ public class VentaOperacionService {
 
     public VentaOperacionService(
             VentaOperacionRepository repository,
-            VentaOperacionInsercionService insercionService) {
-
+            VentaOperacionInsercionService insercionService
+    ) {
         this.repository = repository;
         this.insercionService = insercionService;
     }
+
+    // RESERVAR OPERACION DE VENTA
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ResultadoReservaVenta reservarConResultado(
-            String idempotencyKey,
-            String requestHash) {
+            UUID operationKey,
+            String requestHash,
+            Long usuarioId
+    ) {
 
-        if (idempotencyKey == null || idempotencyKey.isBlank()
-                || idempotencyKey.length() > 100) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Clave de idempotencia inválida"
-            );
-        }
-
-        if (requestHash == null || !requestHash.matches("[0-9a-f]{64}")) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Huella de solicitud inválida"
-            );
-        }
+        validarDatos(operationKey, requestHash, usuarioId);
 
         VentaOperacion existente = repository
-                .findByIdempotencyKey(idempotencyKey)
+                .findByOperationKey(operationKey)
                 .orElse(null);
 
         if (existente != null) {
+
             return new ResultadoReservaVenta(
-                    validarOperacion(existente, requestHash),
+                    validarOperacion(
+                            existente,
+                            requestHash,
+                            usuarioId
+                    ),
                     false
             );
         }
 
         try {
+
             VentaOperacion creada = insercionService.insertar(
-                    idempotencyKey,
-                    requestHash
+                    operationKey,
+                    requestHash,
+                    usuarioId
             );
 
             return new ResultadoReservaVenta(creada, true);
@@ -65,101 +68,356 @@ public class VentaOperacionService {
         } catch (DataIntegrityViolationException ex) {
 
             VentaOperacion ganadora = repository
-                    .findByIdempotencyKey(idempotencyKey)
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "La operación está siendo registrada; reintente la consulta"
-                    ));
+                    .findByOperationKey(operationKey)
+                    .orElseThrow(() -> ex);
 
             return new ResultadoReservaVenta(
-                    validarOperacion(ganadora, requestHash),
+                    validarOperacion(
+                            ganadora,
+                            requestHash,
+                            usuarioId
+                    ),
                     false
             );
         }
     }
 
-    public VentaOperacion reservar(String idempotencyKey, String requestHash) {
+    // VALIDAR DATOS DE LA SOLICITUD
 
-        if (idempotencyKey == null || idempotencyKey.isBlank()
-                || idempotencyKey.length() > 100) {
+    private void validarDatos(
+            UUID operationKey,
+            String requestHash,
+            Long usuarioId
+    ) {
+
+        if (operationKey == null) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Clave de idempotencia inválida"
+                    "Clave de operación obligatoria"
             );
         }
 
-        if (requestHash == null || !requestHash.matches("[0-9a-f]{64}")) {
+        if (requestHash == null
+                || !requestHash.matches("[0-9a-f]{64}")) {
+
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Huella de solicitud inválida"
             );
         }
 
-        VentaOperacion existente = repository
-                .findByIdempotencyKey(idempotencyKey)
-                .orElse(null);
+        if (usuarioId == null || usuarioId <= 0) {
 
-        if (existente != null) {
-            return validarOperacion(existente, requestHash);
-        }
-
-        try {
-            return insercionService.insertar(idempotencyKey, requestHash);
-
-        } catch (DataIntegrityViolationException ex) {
-
-            VentaOperacion ganadora = repository
-                    .findByIdempotencyKey(idempotencyKey)
-                    .orElseThrow(() -> new ResponseStatusException(
-                            HttpStatus.CONFLICT,
-                            "La operación está siendo registrada; reintente la consulta"
-                    ));
-
-            return validarOperacion(ganadora, requestHash);
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Usuario no identificado"
+            );
         }
     }
 
+    // VALIDAR OPERACION EXISTENTE
+
     private VentaOperacion validarOperacion(
             VentaOperacion operacion,
-            String requestHash) {
+            String requestHash,
+            Long usuarioId
+    ) {
 
-        if (!requestHash.equals(operacion.getRequestHash())) {
+        if (!Objects.equals(
+                operacion.getUsuarioId(),
+                usuarioId
+        )) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "La operación pertenece a otro usuario"
+            );
+        }
+
+        if (!requestHash.equals(
+                operacion.getRequestHash()
+        )) {
+
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
-                    "La clave de idempotencia pertenece a otra compra"
+                    "La clave corresponde a una solicitud diferente"
             );
         }
 
         return operacion;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void completar(Long operacionId, Long ventaId) {
+    // CONSULTAR OPERACION
 
-        VentaOperacion operacion = repository.findById(operacionId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Operación de venta no encontrada"
-                ));
+    @Transactional(readOnly = true)
+    public VentaOperacion obtenerOperacion(
+            UUID operationKey,
+            Long usuarioId
+    ) {
 
-        operacion.setVentaId(ventaId);
-        operacion.setEstado(EstadoVentaOperacion.COMPLETADA);
+        VentaOperacion operacion = repository
+                .findByOperationKey(operationKey)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Operación no encontrada"
+                        )
+                );
 
-        repository.save(operacion);
+        if (!Objects.equals(
+                operacion.getUsuarioId(),
+                usuarioId
+        )) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN,
+                    "La operación pertenece a otro usuario"
+            );
+        }
+
+        return operacion;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void marcarRevision(Long operacionId) {
+    // VINCULAR VENTA CON LA OPERACION
 
-        VentaOperacion operacion = repository.findById(operacionId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "Operación de venta no encontrada"
-                ));
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void vincularVenta(
+            UUID operationKey,
+            Long ventaId
+    ) {
 
-        if (operacion.getEstado() != EstadoVentaOperacion.COMPLETADA) {
-            operacion.setEstado(EstadoVentaOperacion.REQUIERE_REVISION);
-            repository.save(operacion);
+        validarVentaId(ventaId);
+
+        VentaOperacion operacion =
+                obtenerOperacionBloqueada(operationKey);
+
+        if (operacion.getVentaId() != null) {
+
+            if (!Objects.equals(
+                    operacion.getVentaId(),
+                    ventaId
+            )) {
+
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "La operación ya tiene otra venta vinculada"
+                );
+            }
+
+            return;
         }
+
+        exigirEnProceso(operacion);
+
+        operacion.setVentaId(ventaId);
+
+        repository.saveAndFlush(operacion);
+    }
+
+    // CONFIRMAR DESCUENTO DE INVENTARIO
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void confirmarInventario(
+            UUID operationKey
+    ) {
+
+        VentaOperacion operacion =
+                obtenerOperacionBloqueada(operationKey);
+
+        if (operacion.isInventarioConfirmado()) {
+            return;
+        }
+
+        exigirEnProceso(operacion);
+
+        if (operacion.getVentaId() == null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "La operación no tiene una venta vinculada"
+            );
+        }
+
+        operacion.setInventarioConfirmado(true);
+
+        repository.saveAndFlush(operacion);
+    }
+
+    // COMPLETAR OPERACION
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completar(
+            UUID operationKey,
+            Long ventaId
+    ) {
+
+        validarVentaId(ventaId);
+
+        VentaOperacion operacion =
+                obtenerOperacionBloqueada(operationKey);
+
+        if (!Objects.equals(
+                operacion.getVentaId(),
+                ventaId
+        )) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "La venta no corresponde a la operación"
+            );
+        }
+
+        if (operacion.getEstado()
+                == EstadoVentaOperacion.COMPLETADA) {
+
+            return;
+        }
+
+        exigirEnProceso(operacion);
+
+        if (!operacion.isInventarioConfirmado()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "El inventario todavía no está confirmado"
+            );
+        }
+
+        operacion.setEstado(
+                EstadoVentaOperacion.COMPLETADA
+        );
+
+        operacion.setMensajeError(null);
+
+        repository.saveAndFlush(operacion);
+    }
+
+    // MARCAR OPERACION PARA REVISION
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void marcarRevision(
+            UUID operationKey,
+            String mensaje
+    ) {
+
+        VentaOperacion operacion =
+                obtenerOperacionBloqueada(operationKey);
+
+        if (operacion.getEstado()
+                == EstadoVentaOperacion.COMPLETADA
+                || operacion.getEstado()
+                == EstadoVentaOperacion.FALLIDA) {
+
+            return;
+        }
+
+        operacion.setEstado(
+                EstadoVentaOperacion.REQUIERE_REVISION
+        );
+
+        operacion.setMensajeError(
+                normalizarMensaje(mensaje)
+        );
+
+        repository.saveAndFlush(operacion);
+    }
+
+    // MARCAR FALLO DEFINITIVO
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void marcarFallida(
+            UUID operationKey,
+            String mensaje
+    ) {
+
+        VentaOperacion operacion =
+                obtenerOperacionBloqueada(operationKey);
+
+        if (operacion.getEstado()
+                == EstadoVentaOperacion.FALLIDA) {
+
+            return;
+        }
+
+        exigirEnProceso(operacion);
+
+        if (operacion.isInventarioConfirmado()
+                || operacion.getVentaId() != null) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "La operación requiere revisión antes de cerrarse"
+            );
+        }
+
+        operacion.setEstado(
+                EstadoVentaOperacion.FALLIDA
+        );
+
+        operacion.setMensajeError(
+                normalizarMensaje(mensaje)
+        );
+
+        repository.saveAndFlush(operacion);
+    }
+
+    // BLOQUEAR OPERACION EN BASE DE DATOS
+
+    private VentaOperacion obtenerOperacionBloqueada(
+            UUID operationKey
+    ) {
+
+        return repository
+                .findLockedByOperationKey(operationKey)
+                .orElseThrow(() ->
+                        new ResponseStatusException(
+                                HttpStatus.NOT_FOUND,
+                                "Operación de venta no encontrada"
+                        )
+                );
+    }
+
+    // VALIDAR ESTADO DE LA OPERACION
+
+    private void exigirEnProceso(
+            VentaOperacion operacion
+    ) {
+
+        if (operacion.getEstado()
+                != EstadoVentaOperacion.EN_PROCESO) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "La operación no se encuentra en proceso"
+            );
+        }
+    }
+
+    private void validarVentaId(Long ventaId) {
+
+        if (ventaId == null || ventaId <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Identificador de venta inválido"
+            );
+        }
+    }
+
+    // NORMALIZAR MENSAJE DE ERROR
+
+    private String normalizarMensaje(String mensaje) {
+
+        if (mensaje == null || mensaje.isBlank()) {
+
+            return "Error durante el procesamiento de la operación";
+        }
+
+        String texto = mensaje.strip();
+
+        return texto.length() > 500
+                ? texto.substring(0, 500)
+                : texto;
     }
 }

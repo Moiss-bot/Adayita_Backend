@@ -1,130 +1,254 @@
 package com.adayita.ventas.controller;
 
-import com.adayita.ventas.client.ClienteClient;
-import com.adayita.ventas.client.ProductoClient;
-import com.adayita.ventas.dto.ClienteDTO;
+import com.adayita.ventas.dto.AnularVentaRequest;
 import com.adayita.ventas.dto.CrearVentaRequest;
-import com.adayita.ventas.dto.HistorialVentas;
-import com.adayita.ventas.model.EstadoSunat;
-import com.adayita.ventas.service.*;
-import com.adayita.ventas.dto.ProductoDTO;
-import com.adayita.ventas.model.Venta;
+import com.adayita.ventas.dto.VentaResponse;
+import com.adayita.ventas.service.VentaService;
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
+
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
-@RequestMapping("/ventas")
-@Tag(name = "Ventas y comprobantes")
+@RequestMapping("/api/ventas")
+@Tag(name = "Ventas")
+@Validated
+@PreAuthorize("hasAnyRole('ADMIN', 'CAJERO')")
 public class VentaController {
 
     private final VentaService ventaService;
-    @org.springframework.beans.factory.annotation.Value("${maranatha.demo.checkout.enabled:false}")
-    private boolean checkoutDemo;
-    @org.springframework.beans.factory.annotation.Value("${maranatha.demo.integrado.enabled:false}")
-    private boolean demoIntegrado;
-    @org.springframework.beans.factory.annotation.Autowired
-    private org.springframework.beans.factory.ObjectProvider<CheckoutDemoIntegrado> checkoutIntegrado;
-    @org.springframework.beans.factory.annotation.Autowired
-    private AccesoFiscalService accesoFiscal;
-    @org.springframework.beans.factory.annotation.Value("${maranatha.laboratorio.aislado:false}")
-    private boolean laboratorioAislado;
-    @org.springframework.beans.factory.annotation.Autowired
-    private org.springframework.beans.factory.ObjectProvider<VentaLaboratorioService> servicioDemo;
-    private final ClienteClient clienteClient;
-    private final ProductoClient productoClient;
-    private final HistorialVentaService historialService;
 
-    public VentaController(VentaService ventaService, ClienteClient clienteClient, ProductoClient productoClient,
-                           HistorialVentaService historialService) {
+    public VentaController(
+            VentaService ventaService
+    ) {
         this.ventaService = ventaService;
-        this.historialService = historialService;
-        this.clienteClient = clienteClient;
-        this.productoClient = productoClient;
     }
 
-    @GetMapping
-    @Operation(summary = "Listar ventas")
-    public List<Venta> listarVentas(@RequestHeader(value="Authorization",required=false) String token) {
-        if(demoIntegrado)accesoFiscal.exigirAdmin(token);
-        var lista=ventaService.listarVentas();
-        if(demoIntegrado)checkoutIntegrado.getObject().adjuntarCompradores(lista);
-        return lista;
-    }
-
-    @GetMapping("/historial")
-    @Operation(summary = "Historial filtrado por fechas (aaaa-mm-dd) y número de comprobante, paginado")
-    public HistorialVentas historial(@RequestParam(required = false) String desde,
-                                     @RequestParam(required = false) String hasta,
-                                     @RequestParam(required = false) String numero,
-                                     @RequestParam(defaultValue = "0") int pagina,
-                                     @RequestParam(defaultValue = "10") int tamano,
-                                     @RequestHeader(value="Authorization",required=false) String token) {
-        if(demoIntegrado)accesoFiscal.exigirAdmin(token);
-        var paginaVentas=historialService.consultar(desde, hasta, numero, pagina, tamano);
-        if(demoIntegrado)checkoutIntegrado.getObject().adjuntarCompradores(paginaVentas.contenido());
-        return paginaVentas;
-    }
-
-    @GetMapping("/{id}")
-    @Operation(summary = "Obtener una venta y su comprobante")
-    public Venta obtenerVenta(@PathVariable Long id,@RequestHeader(value="Authorization",required=false) String token) {
-        if(demoIntegrado)accesoFiscal.exigirAdmin(token);
-        var v=ventaService.obtenerVenta(id);
-        return demoIntegrado?checkoutIntegrado.getObject().adjuntarComprador(v):v;
-    }
+    // REGISTRAR VENTA
 
     @PostMapping
-    @Operation(summary = "Registrar venta, calcular total y descontar stock")
-    public ResponseEntity<Venta> crearVenta(@Valid @RequestBody CrearVentaRequest request, @RequestHeader(value="Authorization",required=false) String token) {
-        if (demoIntegrado) {
-            if(!laboratorioAislado||checkoutIntegrado.getIfAvailable()==null) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Instancia demo no aislada");
-            accesoFiscal.exigirAdmin(token);
-            Venta v=checkoutIntegrado.getObject().confirmar(request);
-            boolean completo=v.getEstadoSunat()== EstadoSunat.ACEPTADO_BETA || v.getEstadoSunat()== EstadoSunat.NO_APLICA;
-            return ResponseEntity.status(completo?HttpStatus.CREATED:HttpStatus.ACCEPTED).body(v);
-        }
-        if (checkoutDemo) {
-            if (!laboratorioAislado || servicioDemo.getIfAvailable() == null)
-                throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Checkout Beta exige instancia aislada");
-            Venta v = servicioDemo.getObject().confirmarDemo(request);
-            // HTTP 202 significa registrada, pero no aceptada: nunca confirmar de nuevo con otra clave.
-            return ResponseEntity.status(v.getEstadoSunat() == EstadoSunat.ACEPTADO_BETA ? HttpStatus.CREATED : HttpStatus.ACCEPTED).body(v);
-        }
-        return ResponseEntity.status(HttpStatus.CREATED).body(ventaService.crearVenta(request));
+    @Operation(summary = "Registrar una venta")
+    public ResponseEntity<VentaResponse> crearVenta(
+            @Valid @RequestBody CrearVentaRequest request,
+            @RequestHeader(HttpHeaders.AUTHORIZATION)
+            String authorization,
+            Authentication authentication
+    ) {
+
+        Long usuarioId = obtenerUsuarioId(
+                authentication
+        );
+
+        String usuarioNombre = obtenerUsuarioNombre(
+                authentication
+        );
+
+        VentaResponse venta =
+                ventaService.crearVenta(
+                        request,
+                        usuarioId,
+                        usuarioNombre,
+                        authorization
+                );
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(venta);
     }
 
-    @PutMapping("/{id}/anular")
-    @Operation(summary = "Anular venta y reponer stock")
-    public Venta anularVenta(@PathVariable Long id) {
-        if(demoIntegrado){if(!laboratorioAislado||checkoutIntegrado.getIfAvailable()==null)throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Demo no aislada");return checkoutIntegrado.getObject().adjuntarComprador(checkoutIntegrado.getObject().anular(id));}
-        return ventaService.anularVenta(id);
+    // LISTAR VENTAS
+
+    @GetMapping
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Listar todas las ventas")
+    public List<VentaResponse> listarVentas() {
+
+        return ventaService.listarVentas();
     }
 
-    @DeleteMapping("/{id}")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    @Operation(summary = "Eliminar un registro interno anulado")
-    public void eliminarVenta(@PathVariable Long id) { ventaService.eliminarVenta(id); }
+    // OBTENER VENTA POR ID
+
+    @GetMapping("/{id:[0-9]+}")
+    @Operation(summary = "Consultar una venta")
+    public VentaResponse obtenerVenta(
+            @PathVariable @Positive Long id
+    ) {
+
+        return ventaService.obtenerVenta(id);
+    }
+
+    // LISTAR VENTAS POR CLIENTE
 
     @GetMapping("/cliente/{clienteId}")
-    @Operation(summary = "Comprobar comunicación con clientes")
-    public ClienteDTO obtenerCliente(@PathVariable Long clienteId) {
-        return clienteClient.obtenerCliente(clienteId);
+    @Operation(summary = "Consultar ventas de un cliente")
+    public List<VentaResponse> listarPorCliente(
+            @PathVariable @Positive Long clienteId
+    ) {
+
+        return ventaService.listarPorCliente(
+                clienteId
+        );
     }
 
-    @GetMapping("/producto/{productoId}/asociado")
-    public boolean tieneVentas(@PathVariable Long productoId) {
-        return ventaService.tieneVentas(productoId);
+    // LISTAR VENTAS POR TRABAJADOR
+
+    @GetMapping("/usuario/{usuarioId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Consultar ventas por trabajador")
+    public List<VentaResponse> listarPorUsuario(
+            @PathVariable @Positive Long usuarioId
+    ) {
+
+        return ventaService.listarPorUsuario(
+                usuarioId
+        );
     }
 
-    @GetMapping("/producto/{productoId}")
-    @Operation(summary = "Comprobar comunicación con productos")
-    public ProductoDTO obtenerProducto(@PathVariable Long productoId) {
-        return productoClient.obtenerProducto(productoId);
+    // LISTAR MIS VENTAS
+
+    @GetMapping("/mis-ventas")
+    @Operation(summary = "Consultar mis ventas")
+    public List<VentaResponse> listarMisVentas(
+            Authentication authentication
+    ) {
+
+        Long usuarioId =
+                obtenerUsuarioId(authentication);
+
+        return ventaService.listarPorUsuario(
+                usuarioId
+        );
+    }
+
+    // LISTAR VENTAS PENDIENTES DE PAGO
+
+    @GetMapping("/pendientes")
+    @Operation(summary = "Consultar ventas con deuda")
+    public List<VentaResponse> listarPendientes() {
+
+        return ventaService.listarPendientes();
+    }
+
+    // LISTAR DEUDAS POR CLIENTE
+
+    @GetMapping("/cliente/{clienteId}/pendientes")
+    @Operation(summary = "Consultar deudas de un cliente")
+    public List<VentaResponse> listarPendientesPorCliente(
+            @PathVariable @Positive Long clienteId
+    ) {
+
+        return ventaService.listarPendientesPorCliente(
+                clienteId
+        );
+    }
+
+    // CONSULTAR OPERACION IDEMPOTENTE
+
+    @GetMapping("/operacion/{operationKey}")
+    @Operation(summary = "Consultar una operación de venta")
+    public VentaResponse obtenerPorOperationKey(
+            @PathVariable UUID operationKey,
+            Authentication authentication
+    ) {
+
+        Long usuarioId =
+                obtenerUsuarioId(authentication);
+
+        return ventaService.obtenerPorOperationKey(
+                operationKey,
+                usuarioId
+        );
+    }
+
+    // ANULAR VENTA
+
+    @PutMapping("/{id:[0-9]+}/anular")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Anular una venta")
+    public VentaResponse anularVenta(
+            @PathVariable @Positive Long id,
+            @Valid @RequestBody AnularVentaRequest request,
+            @RequestHeader(HttpHeaders.AUTHORIZATION)
+            String authorization,
+            Authentication authentication
+    ) {
+
+        Long usuarioId =
+                obtenerUsuarioId(authentication);
+
+        String usuarioNombre =
+                obtenerUsuarioNombre(authentication);
+
+        return ventaService.anularVenta(
+                id,
+                request,
+                usuarioId,
+                usuarioNombre,
+                authorization
+        );
+    }
+
+    // OBTENER ID DEL USUARIO AUTENTICADO
+
+    private Long obtenerUsuarioId(
+            Authentication authentication
+    ) {
+
+        if (authentication == null
+                || !authentication.isAuthenticated()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Usuario no autenticado"
+            );
+        }
+
+        if (!(authentication.getDetails()
+                instanceof Long usuarioId)
+                || usuarioId <= 0) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Identificador de usuario inválido"
+            );
+        }
+
+        return usuarioId;
+    }
+
+    // OBTENER NOMBRE DEL USUARIO AUTENTICADO
+
+    private String obtenerUsuarioNombre(
+            Authentication authentication
+    ) {
+
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication.getName() == null
+                || authentication.getName().isBlank()) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Usuario no autenticado"
+            );
+        }
+
+        return authentication.getName();
     }
 }

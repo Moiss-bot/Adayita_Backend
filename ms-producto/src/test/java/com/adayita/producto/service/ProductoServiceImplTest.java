@@ -1,20 +1,21 @@
 package com.adayita.producto.service;
 
-import com.adayita.producto.client.VentasClient;
+import com.adayita.producto.dto.ProductoRequest;
+import com.adayita.producto.mapper.ProductoMapper;
 import com.adayita.producto.model.Producto;
-import com.adayita.producto.model.TipoAfectacionIgv;
-import com.adayita.producto.repository.AjusteInventarioRepository;
 import com.adayita.producto.repository.ProductoRepository;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
-import org.springframework.jdbc.core.JdbcTemplate;
+import org.mapstruct.factory.Mappers;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class ProductoServiceImplTest {
@@ -24,122 +25,232 @@ class ProductoServiceImplTest {
 
     @BeforeEach
     void configurar() {
+
         repository = mock(ProductoRepository.class);
-        AjusteInventarioRepository ajustes = mock(AjusteInventarioRepository.class);
-        VentasClient ventas = mock(VentasClient.class);
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        service = new ProductoServiceImpl(repository, ajustes, ventas, jdbc);
 
-        when(repository.save(any(Producto.class)))
-                .thenAnswer(invocation -> invocation.getArgument(0));
-    }
+        ProductoMapper mapper =
+                Mappers.getMapper(ProductoMapper.class);
 
-    private Producto crearDatosProducto() {
-        Producto producto = new Producto();
-        producto.setNombre("Cuaderno A4");
-        producto.setDescripcion("100 hojas");
-        producto.setPrecio(new BigDecimal("13.00"));
-        producto.setStock(28);
-        producto.setActivo(true);
-        return producto;
+        service = new ProductoServiceImpl(repository, mapper);
     }
 
     @Test
-    void debeRegistrarProductoGravado() {
-        Producto producto = crearDatosProducto();
-        producto.setAfectacionIgv(TipoAfectacionIgv.GRAVADO);
+    void debeRegistrarPolloEntero() {
 
-        Producto resultado = service.crearProducto(producto);
+        simularGuardado();
 
-        assertEquals(TipoAfectacionIgv.GRAVADO,
-                resultado.getAfectacionIgv());
-        assertEquals(new BigDecimal("13.00"),
-                resultado.getPrecio());
-        assertEquals(28, resultado.getStock());
-
-        verify(repository).save(producto);
-    }
-
-    @Test
-    void debeActualizarClasificacionSinCambiarPrecioNiStock() {
-        Producto existente = crearDatosProducto();
-        existente.setId(1L);
-        existente.setAfectacionIgv(TipoAfectacionIgv.GRAVADO);
-
-        when(repository.findByIdForUpdate(1L))
-                .thenReturn(Optional.of(existente));
-
-        Producto cambios = crearDatosProducto();
-        cambios.setAfectacionIgv(TipoAfectacionIgv.EXONERADO);
-
-        Producto resultado = service.actualizarProducto(1L, cambios);
-
-        assertEquals(TipoAfectacionIgv.EXONERADO,
-                resultado.getAfectacionIgv());
-        assertEquals(new BigDecimal("13.00"),
-                resultado.getPrecio());
-        assertEquals(28, resultado.getStock());
-
-        verify(repository).save(existente);
-    }
-
-    @Test
-    void debeConservarClasificacionSiNoSeEnviaOtra() {
-        Producto existente = crearDatosProducto();
-        existente.setId(2L);
-        existente.setAfectacionIgv(TipoAfectacionIgv.INAFECTO);
-
-        when(repository.findByIdForUpdate(2L))
-                .thenReturn(Optional.of(existente));
-
-        Producto cambios = crearDatosProducto();
-
-        Producto resultado = service.actualizarProducto(2L, cambios);
-
-        assertEquals(TipoAfectacionIgv.INAFECTO,
-                resultado.getAfectacionIgv());
-    }
-
-    @Test
-    void debePermitirProductoSinClasificacion() {
-        Producto producto = crearDatosProducto();
-
-        Producto resultado = service.crearProducto(producto);
-
-        assertNull(resultado.getAfectacionIgv());
-
-        ArgumentCaptor<Producto> captor =
-                ArgumentCaptor.forClass(Producto.class);
-
-        verify(repository).save(captor.capture());
-
-        assertNull(captor.getValue().getAfectacionIgv());
-    }
-
-    @Test
-    void debeActualizarSoloLaClasificacionTributaria() {
-        Producto existente = crearDatosProducto();
-        existente.setId(1L);
-        existente.setAfectacionIgv(TipoAfectacionIgv.GRAVADO);
-
-        when(repository.findById(1L))
-                .thenReturn(Optional.of(existente));
-
-        Producto resultado = service.actualizarAfectacionIgv(
-                1L,
-                TipoAfectacionIgv.EXONERADO
+        var request = new ProductoRequest(
+                "Pollo entero",
+                "Pollo a la brasa",
+                new BigDecimal("50.00"),
+                4
         );
 
-        assertEquals(TipoAfectacionIgv.EXONERADO,
-                resultado.getAfectacionIgv());
+        var resultado = service.crearProducto(request);
 
-        assertEquals(new BigDecimal("13.00"),
-                resultado.getPrecio());
+        assertEquals("Pollo entero", resultado.nombre());
+        assertEquals(new BigDecimal("50.00"), resultado.precio());
+        assertEquals(4, resultado.cuartosPollo());
+        assertTrue(resultado.activo());
 
-        assertEquals(28, resultado.getStock());
-        assertEquals("Cuaderno A4", resultado.getNombre());
+        verify(repository).save(any(Producto.class));
+    }
+
+    @Test
+    void debeRegistrarPorcionDePapaSinCuartosDePollo() {
+
+        simularGuardado();
+
+        var request = new ProductoRequest(
+                "Porción de papa",
+                "Papas fritas",
+                new BigDecimal("7.00"),
+                0
+        );
+
+        var resultado = service.crearProducto(request);
+
+        assertEquals("Porción de papa", resultado.nombre());
+        assertEquals(new BigDecimal("7.00"), resultado.precio());
+        assertEquals(0, resultado.cuartosPollo());
+    }
+
+    @Test
+    void debeActualizarProducto() {
+
+        Producto existente = producto();
+
+        when(repository.findOneById(1L))
+                .thenReturn(Optional.of(existente));
+
+        simularGuardado();
+
+        var cambios = new ProductoRequest(
+                "Medio pollo",
+                "Media porción de pollo",
+                new BigDecimal("25.00"),
+                2
+        );
+
+        var resultado = service.actualizarProducto(1L, cambios);
+
+        assertEquals(1L, resultado.id());
+        assertEquals("Medio pollo", resultado.nombre());
+        assertEquals(new BigDecimal("25.00"), resultado.precio());
+        assertEquals(2, resultado.cuartosPollo());
+        assertTrue(resultado.activo());
 
         verify(repository).save(existente);
     }
 
+    @Test
+    void debeListarProductosActivos() {
+
+        when(repository.findAllByActivoTrueOrderByNombreAsc())
+                .thenReturn(List.of(producto()));
+
+        var resultado = service.listar("");
+
+        assertEquals(1, resultado.size());
+        assertTrue(resultado.getFirst().activo());
+    }
+
+    @Test
+    void debeBuscarProductoPorNombre() {
+
+        when(repository
+                .findByActivoTrueAndNombreContainingIgnoreCaseOrderByNombreAsc(
+                        "pollo"
+                ))
+                .thenReturn(List.of(producto()));
+
+        var resultado = service.listar(" pollo ");
+
+        assertEquals(1, resultado.size());
+        assertEquals(
+                "Pollo entero",
+                resultado.getFirst().nombre()
+        );
+    }
+
+    @Test
+    void debeObtenerProductoPorId() {
+
+        when(repository.findByIdAndActivoTrue(1L))
+                .thenReturn(Optional.of(producto()));
+
+        var resultado = service.obtenerProducto(1L);
+
+        assertEquals(1L, resultado.id());
+        assertEquals("Pollo entero", resultado.nombre());
+    }
+
+    @Test
+    void debeRechazarProductoInexistente() {
+
+        when(repository.findByIdAndActivoTrue(99L))
+                .thenReturn(Optional.empty());
+
+        var ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.obtenerProducto(99L)
+        );
+
+        assertEquals(HttpStatus.NOT_FOUND, ex.getStatusCode());
+    }
+
+    @Test
+    void debeEliminarProductoLogicamente() {
+
+        Producto existente = producto();
+
+        when(repository.findOneById(1L))
+                .thenReturn(Optional.of(existente));
+
+        service.eliminarProducto(1L);
+
+        assertFalse(existente.getActivo());
+
+        verify(repository).save(existente);
+        verify(repository, never()).delete(any(Producto.class));
+        verify(repository, never()).deleteById(anyLong());
+    }
+
+    @Test
+    void debeListarProductosInactivos() {
+
+        Producto existente = producto();
+        existente.setActivo(false);
+
+        when(repository.findAllByActivoFalseOrderByNombreAsc())
+                .thenReturn(List.of(existente));
+
+        var resultado = service.listarInactivos();
+
+        assertEquals(1, resultado.size());
+        assertFalse(resultado.getFirst().activo());
+    }
+
+    @Test
+    void debeReactivarProductoConElMismoId() {
+
+        Producto existente = producto();
+        existente.setActivo(false);
+
+        when(repository.findOneById(1L))
+                .thenReturn(Optional.of(existente));
+
+        var resultado = service.reactivarProducto(1L);
+
+        assertTrue(resultado.activo());
+        assertEquals(1L, resultado.id());
+
+        verify(repository).save(existente);
+    }
+
+    @Test
+    void debeRechazarEdicionDeProductoInactivo() {
+
+        Producto existente = producto();
+        existente.setActivo(false);
+
+        when(repository.findOneById(1L))
+                .thenReturn(Optional.of(existente));
+
+        var request = new ProductoRequest(
+                "Pollo entero",
+                "Pollo a la brasa",
+                new BigDecimal("55.00"),
+                4
+        );
+
+        var ex = assertThrows(
+                ResponseStatusException.class,
+                () -> service.actualizarProducto(1L, request)
+        );
+
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+
+        verify(repository, never()).save(any());
+    }
+
+    private void simularGuardado() {
+
+        when(repository.save(any(Producto.class)))
+                .thenAnswer(i -> i.getArgument(0));
+    }
+
+    private Producto producto() {
+
+        Producto producto = new Producto();
+
+        producto.setId(1L);
+        producto.setNombre("Pollo entero");
+        producto.setDescripcion("Pollo a la brasa");
+        producto.setPrecio(new BigDecimal("50.00"));
+        producto.setCuartosPollo(4);
+        producto.setActivo(true);
+
+        return producto;
+    }
 }

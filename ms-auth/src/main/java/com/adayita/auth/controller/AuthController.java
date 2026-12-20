@@ -8,6 +8,7 @@ import com.adayita.auth.jwt.JwtService;
 import com.adayita.auth.model.Usuario;
 import com.adayita.auth.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -15,21 +16,26 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
 @RestController
-@RequestMapping("/auth")
-@Tag(name = "Autenticación")
+@RequestMapping("/api/auth")
+@Tag(name = "Autenticación y usuarios")
 public class AuthController {
 
     private final JwtService jwtService;
     private final AuthService authService;
     private final AuthenticationManager authenticationManager;
 
-    public AuthController(JwtService jwtService, AuthService authService,
-                          AuthenticationManager authenticationManager) {
+    public AuthController(
+            JwtService jwtService,
+            AuthService authService,
+            AuthenticationManager authenticationManager) {
+
         this.jwtService = jwtService;
         this.authService = authService;
         this.authenticationManager = authenticationManager;
@@ -37,39 +43,102 @@ public class AuthController {
 
     @PostMapping("/login")
     @Operation(summary = "Iniciar sesión y obtener JWT")
-    public AuthResponse login(@Valid @RequestBody LoginRequest request) {
-        Authentication authentication = authenticationManager.authenticate(
-                new UsernamePasswordAuthenticationToken(request.getUsername(), request.getPassword()));
-        String role = authentication.getAuthorities().stream().findFirst()
-                .map(org.springframework.security.core.GrantedAuthority::getAuthority).orElse("ROLE_VENDEDOR").replace("ROLE_", "");
-        return new AuthResponse(jwtService.generateToken(authentication), authentication.getName(), role);
+    public AuthResponse login(
+            @Valid @RequestBody LoginRequest request) {
+
+        Authentication authentication;
+
+        try {
+
+            authentication = authenticationManager.authenticate(
+                    new UsernamePasswordAuthenticationToken(
+                            request.getUsername().trim(),
+                            request.getPassword()
+                    )
+            );
+
+        } catch (AuthenticationException ex) {
+
+            throw new ResponseStatusException(
+                    HttpStatus.UNAUTHORIZED,
+                    "Credenciales incorrectas o cuenta no disponible"
+            );
+        }
+
+        String token = jwtService.generateToken(authentication);
+
+        var claims = jwtService.parse(token);
+
+        String role = claims.get("role", String.class)
+                .substring(5);
+
+        return new AuthResponse(
+                token,
+                claims.getSubject(),
+                role
+        );
     }
 
     @PostMapping("/usuarios")
-    public ResponseEntity<Usuario> crearUsuario(@Valid @RequestBody UsuarioDTO dto) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(authService.registrarUsuario(dto));
+    @Operation(summary = "Registrar trabajador")
+    @SecurityRequirement(name = "bearerAuth")
+    public ResponseEntity<Usuario> crearUsuario(
+            @Valid @RequestBody UsuarioDTO dto) {
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(authService.registrarUsuario(dto));
     }
 
     @GetMapping("/usuarios")
-    public List<Usuario> listarUsuarios() { return authService.listarUsuarios(); }
+    @Operation(summary = "Listar trabajadores activos")
+    @SecurityRequirement(name = "bearerAuth")
+    public List<Usuario> listarUsuarios() {
+
+        return authService.listarUsuarios();
+    }
+
+    @GetMapping("/usuarios/inactivos")
+    @Operation(summary = "Listar trabajadores inactivos")
+    @SecurityRequirement(name = "bearerAuth")
+    public List<Usuario> listarUsuariosInactivos() {
+
+        return authService.listarUsuariosInactivos();
+    }
 
     @GetMapping("/usuarios/{id}")
-    public Usuario obtenerUsuario(@PathVariable Long id) { return authService.obtenerUsuario(id); }
+    @Operation(summary = "Obtener trabajador")
+    @SecurityRequirement(name = "bearerAuth")
+    public Usuario obtenerUsuario(@PathVariable Long id) {
+
+        return authService.obtenerUsuario(id);
+    }
 
     @PutMapping("/usuarios/{id}")
-    public Usuario actualizarUsuario(@PathVariable Long id, @Valid @RequestBody ActualizarUsuarioDTO dto) {
+    @Operation(summary = "Actualizar trabajador")
+    @SecurityRequirement(name = "bearerAuth")
+    public Usuario actualizarUsuario(
+            @PathVariable Long id,
+            @Valid @RequestBody ActualizarUsuarioDTO dto) {
+
         return authService.actualizarUsuario(id, dto);
     }
 
     @DeleteMapping("/usuarios/{id}")
-    public ResponseEntity<Void> eliminarUsuario(@PathVariable Long id) {
+    @Operation(summary = "Eliminar trabajador de forma lógica")
+    @SecurityRequirement(name = "bearerAuth")
+    public ResponseEntity<Void> eliminarUsuario(
+            @PathVariable Long id) {
+
         authService.eliminarUsuario(id);
+
         return ResponseEntity.noContent().build();
     }
 
     @PatchMapping("/usuarios/{id}/reactivar")
-    public Usuario reactivar(@PathVariable Long id) { return authService.reactivarUsuario(id); }
+    @Operation(summary = "Restaurar trabajador")
+    @SecurityRequirement(name = "bearerAuth")
+    public Usuario reactivar(@PathVariable Long id) {
 
-    @GetMapping("/test")
-    public String test() { return "MS-AUTH funcionando"; }
+        return authService.reactivarUsuario(id);
+    }
 }

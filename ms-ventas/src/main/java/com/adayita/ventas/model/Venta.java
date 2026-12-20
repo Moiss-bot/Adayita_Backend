@@ -3,20 +3,38 @@ package com.adayita.ventas.model;
 import jakarta.persistence.*;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Entity
-// T68: índices para filtrar el historial por fecha y por serie/número de comprobante.
 @Table(name = "ventas", indexes = {
-        @Index(name = "idx_ventas_fecha", columnList = "fecha"),
-        @Index(name = "idx_ventas_serie_numero", columnList = "serie, numero")
+        @Index(name = "idx_ventas_fecha",
+                columnList = "fecha"),
+        @Index(name = "idx_ventas_cliente",
+                columnList = "cliente_id"),
+        @Index(name = "idx_ventas_usuario",
+                columnList = "usuario_id"),
+        @Index(name = "idx_ventas_inventario",
+                columnList = "inventario_id"),
+        @Index(name = "idx_ventas_estado",
+                columnList = "estado"),
+        @Index(name = "idx_ventas_caja",
+                columnList = "caja_id")
 })
 public class Venta {
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
+    @Column(name = "operation_key", nullable = false,
+            unique = true, updatable = false)
+    private UUID operationKey;
+
+    @Column(name = "caja_id", updatable = false)
+    private Long cajaId;
 
     @Column(name = "cliente_id")
     private Long clienteId;
@@ -24,157 +42,203 @@ public class Venta {
     @Column(name = "cliente_nombre", length = 220)
     private String clienteNombre;
 
-    @Column(name = "cliente_documento", length = 40)
-    private String clienteDocumento;
+    @Column(name = "usuario_id", nullable = false)
+    private Long usuarioId;
 
-    @Column(nullable = false)
-    private LocalDateTime fecha;
+    @Column(name = "usuario_nombre",
+            nullable = false, length = 50)
+    private String usuarioNombre;
+
+    @Column(name = "inventario_id", nullable = false)
+    private Long inventarioId;
+
+    @Column(name = "fecha", nullable = false, updatable = false)
+    private Instant fecha;
 
     @Column(nullable = false, precision = 14, scale = 2)
-    private BigDecimal total;
+    private BigDecimal total = BigDecimal.ZERO;
+
+    @Column(name = "total_cuartos", nullable = false)
+    private Integer totalCuartos = 0;
 
     @Enumerated(EnumType.STRING)
-    @Column(name = "tipo_comprobante", nullable = false, length = 30)
-    private TipoComprobante tipoComprobante;
+    @Column(nullable = false, length = 30)
+    private EstadoVenta estado = EstadoVenta.EN_PROCESO;
 
-    @Column(nullable = false, length = 10)
-    private String serie;
+    @Column(name = "fecha_confirmacion")
+    private Instant fechaConfirmacion;
 
-    @Column(nullable = false, length = 12)
-    private String numero;
+    @Column(name = "fecha_anulacion")
+    private Instant fechaAnulacion;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 20)
-    private EstadoVenta estado;
+    @Column(name = "usuario_anulacion_id")
+    private Long usuarioAnulacionId;
 
-    @Column(name = "estado_pago", nullable = false, columnDefinition = "varchar(30) default 'PENDIENTE'")
-    private String estadoPago = "PENDIENTE";
-    public String getEstadoPago() { return estadoPago; }
-    public void setEstadoPago(String estadoPago) { this.estadoPago = estadoPago; }
-    @Column(name = "validado_sunat", nullable = false, columnDefinition = "boolean default false")
-    private boolean validadoSunat;
-    public boolean isValidadoSunat() { return validadoSunat; }
-    public void setValidadoSunat(boolean value) { validadoSunat = value; }
-    @Enumerated(EnumType.STRING)
-    @Column(name = "metodo_pago", length = 30)
-    private MetodoPago metodoPago;
-    public MetodoPago getMetodoPago() { return metodoPago; }
-    public void setMetodoPago(MetodoPago value) { metodoPago = value; }
+    @Column(name = "usuario_anulacion_nombre", length = 50)
+    private String usuarioAnulacionNombre;
 
-    @Enumerated(EnumType.STRING)
-    @Column(name = "estado_sunat", length = 30)
-    private EstadoSunat estadoSunat;
+    @Column(name = "motivo_anulacion", length = 250)
+    private String motivoAnulacion;
 
-    @Column(name = "idempotency_key", length = 100, unique = true)
-    private String idempotencyKey;
-
-    @Column(name = "codigo_respuesta_sunat", length = 30)
-    private String codigoRespuestaSunat;
-
-    @Column(name = "mensaje_respuesta_sunat", columnDefinition = "TEXT")
-    private String mensajeRespuestaSunat;
-
-    @Column(name = "fecha_respuesta_sunat")
-    private LocalDateTime fechaRespuestaSunat;
-
-    @OneToMany(mappedBy = "venta", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OneToMany(mappedBy = "venta", cascade = CascadeType.PERSIST)
     @OrderBy("id ASC")
     private List<VentaDetalle> detalles = new ArrayList<>();
 
-    // Datos locales de demostracion; nunca se persisten en la entidad fiscal.
-    @Transient private String compradorLocalNombre;
-    @Transient private String compradorLocalDocumento;
-    public String getCompradorLocalNombre() { return compradorLocalNombre; }
-    public String getCompradorLocalDocumento() { return compradorLocalDocumento; }
-    public void setCompradorLocal(String nombre, String documento) {
-        compradorLocalNombre=nombre; compradorLocalDocumento=documento;
+    @Version
+    private Long version;
+
+    public Venta() {
     }
 
-    public Venta() {}
+    @PrePersist
+    public void prePersist() {
+
+        if (fecha == null) {
+            fecha = PeruTime.ahora();
+        }
+    }
 
     public void agregarDetalle(VentaDetalle detalle) {
+
         detalles.add(detalle);
         detalle.setVenta(this);
     }
 
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
-    public Long getClienteId() { return clienteId; }
-    public void setClienteId(Long clienteId) { this.clienteId = clienteId; }
-    public String getClienteNombre() { return clienteNombre; }
-    public void setClienteNombre(String clienteNombre) { this.clienteNombre = clienteNombre; }
-    public String getClienteDocumento() { return clienteDocumento; }
-    public void setClienteDocumento(String clienteDocumento) { this.clienteDocumento = clienteDocumento; }
-    // Preserve the original database timestamp; convert only when its origin is known.
-    @Column(name="fecha_zona", length=40)
-    private String fechaZona;
-    public String getFechaZona() { return fechaZona; }
-    public void setFechaZona(String zone) { fechaZona=zone; }
-    public java.time.OffsetDateTime getFecha() { return PeruTime.fromStored(fecha,fechaZona); }
-    public void setFecha(LocalDateTime fecha) { this.fecha = fecha; }
-    public BigDecimal getBaseImponible() { return total == null ? BigDecimal.ZERO : total.subtract(getIgv()); }
-    public BigDecimal getIgv() {
-        if (total == null) return BigDecimal.ZERO;
-        // Historical sales without classification retain the previous estimate.
-        if (detalles.isEmpty() || detalles.stream().anyMatch(d -> d.getAfectacionIgv() == null)) {
-            return total.subtract(total.divide(new BigDecimal("1.18"), 2, java.math.RoundingMode.HALF_UP));
-        }
-        return detalles.stream().filter(d -> "GRAVADO".equals(d.getAfectacionIgv()))
-                .map(d -> d.getSubtotal().subtract(d.getSubtotal().divide(new BigDecimal("1.18"), 2, java.math.RoundingMode.HALF_UP)))
-                .reduce(BigDecimal.ZERO.setScale(2), BigDecimal::add);
-    }
-    public BigDecimal getTotal() { return total; }
-    public void setTotal(BigDecimal total) { this.total = total; }
-    public TipoComprobante getTipoComprobante() { return tipoComprobante; }
-    public void setTipoComprobante(TipoComprobante tipoComprobante) { this.tipoComprobante = tipoComprobante; }
-    public String getSerie() { return serie; }
-    public void setSerie(String serie) { this.serie = serie; }
-    public String getNumero() { return numero; }
-    public void setNumero(String numero) { this.numero = numero; }
-    public EstadoVenta getEstado() { return estado; }
-    public void setEstado(EstadoVenta estado) { this.estado = estado; }
-    public List<VentaDetalle> getDetalles() { return detalles; }
-    public void setDetalles(List<VentaDetalle> detalles) {
-        this.detalles.clear();
-        if (detalles != null) detalles.forEach(this::agregarDetalle);
-    }
-    public EstadoSunat getEstadoSunat() {
-        return estadoSunat;
+    public Long getId() {
+        return id;
     }
 
-    public void setEstadoSunat(EstadoSunat estadoSunat) {
-        this.estadoSunat = estadoSunat;
+    public UUID getOperationKey() {
+        return operationKey;
     }
 
-    public String getIdempotencyKey() {
-        return idempotencyKey;
+    public void setOperationKey(UUID operationKey) {
+        this.operationKey = operationKey;
     }
 
-    public void setIdempotencyKey(String idempotencyKey) {
-        this.idempotencyKey = idempotencyKey;
+    public Long getCajaId() {
+        return cajaId;
     }
 
-    public String getCodigoRespuestaSunat() {
-        return codigoRespuestaSunat;
+    public void setCajaId(Long cajaId) {
+        this.cajaId = cajaId;
     }
 
-    public void setCodigoRespuestaSunat(String codigoRespuestaSunat) {
-        this.codigoRespuestaSunat = codigoRespuestaSunat;
+    public Long getClienteId() {
+        return clienteId;
     }
 
-    public String getMensajeRespuestaSunat() {
-        return mensajeRespuestaSunat;
+    public void setClienteId(Long clienteId) {
+        this.clienteId = clienteId;
     }
 
-    public void setMensajeRespuestaSunat(String mensajeRespuestaSunat) {
-        this.mensajeRespuestaSunat = mensajeRespuestaSunat;
+    public String getClienteNombre() {
+        return clienteNombre;
     }
 
-    public LocalDateTime getFechaRespuestaSunat() {
-        return fechaRespuestaSunat;
+    public void setClienteNombre(String clienteNombre) {
+        this.clienteNombre = clienteNombre;
     }
 
-    public void setFechaRespuestaSunat(LocalDateTime fechaRespuestaSunat) {
-        this.fechaRespuestaSunat = fechaRespuestaSunat;
+    public Long getUsuarioId() {
+        return usuarioId;
+    }
+
+    public void setUsuarioId(Long usuarioId) {
+        this.usuarioId = usuarioId;
+    }
+
+    public String getUsuarioNombre() {
+        return usuarioNombre;
+    }
+
+    public void setUsuarioNombre(String usuarioNombre) {
+        this.usuarioNombre = usuarioNombre;
+    }
+
+    public Long getInventarioId() {
+        return inventarioId;
+    }
+
+    public void setInventarioId(Long inventarioId) {
+        this.inventarioId = inventarioId;
+    }
+
+    public Instant getFecha() {
+        return fecha;
+    }
+
+    public BigDecimal getTotal() {
+        return total;
+    }
+
+    public void setTotal(BigDecimal total) {
+        this.total = total;
+    }
+
+    public Integer getTotalCuartos() {
+        return totalCuartos;
+    }
+
+    public void setTotalCuartos(Integer totalCuartos) {
+        this.totalCuartos = totalCuartos;
+    }
+
+    public EstadoVenta getEstado() {
+        return estado;
+    }
+
+    public void setEstado(EstadoVenta estado) {
+        this.estado = estado;
+    }
+
+    public Instant getFechaConfirmacion() {
+        return fechaConfirmacion;
+    }
+
+    public void setFechaConfirmacion(Instant fechaConfirmacion) {
+        this.fechaConfirmacion = fechaConfirmacion;
+    }
+
+    public Instant getFechaAnulacion() {
+        return fechaAnulacion;
+    }
+
+    public void setFechaAnulacion(Instant fechaAnulacion) {
+        this.fechaAnulacion = fechaAnulacion;
+    }
+
+    public Long getUsuarioAnulacionId() {
+        return usuarioAnulacionId;
+    }
+
+    public void setUsuarioAnulacionId(Long usuarioAnulacionId) {
+        this.usuarioAnulacionId = usuarioAnulacionId;
+    }
+
+    public String getUsuarioAnulacionNombre() {
+        return usuarioAnulacionNombre;
+    }
+
+    public void setUsuarioAnulacionNombre(
+            String usuarioAnulacionNombre
+    ) {
+        this.usuarioAnulacionNombre = usuarioAnulacionNombre;
+    }
+
+    public String getMotivoAnulacion() {
+        return motivoAnulacion;
+    }
+
+    public void setMotivoAnulacion(String motivoAnulacion) {
+        this.motivoAnulacion = motivoAnulacion;
+    }
+
+    public List<VentaDetalle> getDetalles() {
+        return detalles;
+    }
+
+    public Long getVersion() {
+        return version;
     }
 }

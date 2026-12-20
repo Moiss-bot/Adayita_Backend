@@ -1,59 +1,22 @@
 package com.adayita.ventas.dto;
 
-public class InventarioOperacionDTO {
+import java.time.Instant;
+import java.util.UUID;
 
-    private Long id;
-    private String operationKey;
-    private Long productoId;
-    private Integer cantidad;
-    private String tipo;
-    private String operacionOrigenKey;
+public record InventarioOperacionDTO(
 
-    public Long getId() {
-        return id;
-    }
+        Long id,
+        Long inventarioId,
+        UUID operationKey,
+        UUID operacionOrigenKey,
+        Long ventaId,
+        String tipo,
+        Integer cantidadCuartos,
+        Integer stockAnterior,
+        Integer stockNuevo,
+        String motivo,
+        Long usuarioId,
+        Instant fechaHora
 
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public String getOperationKey() {
-        return operationKey;
-    }
-
-    public void setOperationKey(String operationKey) {
-        this.operationKey = operationKey;
-    }
-
-    public Long getProductoId() {
-        return productoId;
-    }
-
-    public void setProductoId(Long productoId) {
-        this.productoId = productoId;
-    }
-
-    public Integer getCantidad() {
-        return cantidad;
-    }
-
-    public void setCantidad(Integer cantidad) {
-        this.cantidad = cantidad;
-    }
-
-    public String getTipo() {
-        return tipo;
-    }
-
-    public void setTipo(String tipo) {
-        this.tipo = tipo;
-    }
-
-    public String getOperacionOrigenKey() {
-        return operacionOrigenKey;
-    }
-
-    public void setOperacionOrigenKey(String operacionOrigenKey) {
-        this.operacionOrigenKey = operacionOrigenKey;
-    }
+) {
 }

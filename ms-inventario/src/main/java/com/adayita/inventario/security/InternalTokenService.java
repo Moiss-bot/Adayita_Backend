@@ -9,32 +9,38 @@ import java.security.MessageDigest;
 @Service
 public class InternalTokenService {
 
-    private final String tokenConfigurado;
-
+    private final byte[] tokenConfigurado;
 
     public InternalTokenService(
-            @Value("${facturacion.internal.token:}")
+            @Value("${inventario.internal.token}")
             String tokenConfigurado
     ) {
-        this.tokenConfigurado = tokenConfigurado;
+
+        if (tokenConfigurado == null
+                || tokenConfigurado.isBlank()
+                || tokenConfigurado.length() < 32) {
+
+            throw new IllegalStateException(
+                    "El token interno de inventario no está configurado correctamente"
+            );
+        }
+
+        this.tokenConfigurado = tokenConfigurado.getBytes(
+                StandardCharsets.UTF_8
+        );
     }
 
     public boolean validar(String tokenRecibido) {
 
-        if (tokenConfigurado == null
-                || tokenConfigurado.isBlank()
-                || tokenRecibido == null
+        if (tokenRecibido == null
                 || tokenRecibido.isBlank()) {
 
             return false;
         }
 
         return MessageDigest.isEqual(
-                tokenConfigurado.getBytes(
-                        StandardCharsets.UTF_8),
-                tokenRecibido.getBytes(
-                        StandardCharsets.UTF_8)
+                tokenConfigurado,
+                tokenRecibido.getBytes(StandardCharsets.UTF_8)
         );
     }
-
 }

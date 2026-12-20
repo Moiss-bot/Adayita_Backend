@@ -2,16 +2,17 @@ package com.adayita.ventas.dto;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 
-public class DetalleVentaRequest {
-    @NotNull(message = "El producto es obligatorio")
-    private Long productoId;
-    @NotNull(message = "La cantidad es obligatoria")
-    @Min(value = 1, message = "La cantidad debe ser mayor que cero")
-    private Integer cantidad;
+public record DetalleVentaRequest(
 
-    public Long getProductoId() { return productoId; }
-    public void setProductoId(Long productoId) { this.productoId = productoId; }
-    public Integer getCantidad() { return cantidad; }
-    public void setCantidad(Integer cantidad) { this.cantidad = cantidad; }
+        @NotNull(message = "El producto es obligatorio")
+        @Positive(message = "El ID del producto debe ser positivo")
+        Long productoId,
+
+        @NotNull(message = "La cantidad es obligatoria")
+        @Min(value = 1, message = "La cantidad debe ser mayor que cero")
+        Integer cantidad
+
+) {
 }

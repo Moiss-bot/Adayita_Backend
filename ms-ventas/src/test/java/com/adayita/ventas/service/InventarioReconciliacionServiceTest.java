@@ -1,146 +1,199 @@
 package com.adayita.ventas.service;
 
-import com.adayita.ventas.client.ProductoClient;
+import com.adayita.ventas.client.InventarioClient;
+import com.adayita.ventas.dto.DescuentoStockRequest;
+import com.adayita.ventas.dto.InventarioOperacionDTO;
+import com.adayita.ventas.model.Venta;
+import com.adayita.ventas.model.VentaOperacion;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Map;
+import java.time.Instant;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class InventarioReconciliacionServiceTest {
 
-    private ProductoClient productoClient;
+    private InventarioClient client;
+    private InventarioReconciliacionService service;
 
-    private InventarioVerificacionService verificacion;
+    private Venta venta;
+    private VentaOperacion operacion;
+    private UUID claveInventario;
 
-    private InventarioReconciliacionService servicio;
+    private static final String AUTH = "Bearer token-prueba";
+    private static final String INTERNAL = "token-interno-prueba";
 
     @BeforeEach
     void configurar() {
 
-        productoClient = mock(ProductoClient.class);
+        client = mock(InventarioClient.class);
 
-        verificacion =
-                mock(InventarioVerificacionService.class);
+        service = new InventarioReconciliacionService(
+                client,
+                new InventarioVerificacionService(),
+                INTERNAL
+        );
 
-        servicio = new InventarioReconciliacionService(
-                productoClient,
-                verificacion
+        UUID claveVenta = UUID.randomUUID();
+        claveInventario = UUID.randomUUID();
+
+        venta = new Venta();
+
+        ReflectionTestUtils.setField(venta, "id", 1L);
+
+        venta.setOperationKey(claveVenta);
+        venta.setInventarioId(5L);
+        venta.setUsuarioId(10L);
+        venta.setTotalCuartos(4);
+
+        operacion = new VentaOperacion();
+
+        operacion.setOperationKey(claveVenta);
+        operacion.setVentaId(1L);
+        operacion.setUsuarioId(10L);
+        operacion.setInventarioOperationKey(claveInventario);
+    }
+
+    private InventarioOperacionDTO respuesta(
+            UUID clave,
+            int stockAnterior,
+            int stockNuevo
+    ) {
+
+        return new InventarioOperacionDTO(
+                1L,
+                5L,
+                clave,
+                null,
+                1L,
+                "DESCUENTO_VENTA",
+                4,
+                stockAnterior,
+                stockNuevo,
+                null,
+                10L,
+                Instant.now()
         );
     }
 
     @Test
-    void debeCompensarDescuentoConfirmado() {
+    void debeConfirmarDescuentoCorrecto() {
 
-        when(verificacion.descuentoConfirmado(
-                10L, 2, "VENTA-1-10"
-        )).thenReturn(true);
+        when(client.descontarStock(
+                eq(5L),
+                eq(AUTH),
+                eq(INTERNAL),
+                any(DescuentoStockRequest.class)
+        )).thenReturn(
+                respuesta(claveInventario, 40, 36)
+        );
 
-        when(verificacion.descuentoCompensado(
-                10L, 2, "VENTA-1-10"
-        )).thenReturn(false, true);
+        assertTrue(
+                service.reconciliarDescuento(
+                        venta,
+                        operacion,
+                        AUTH
+                )
+        );
 
-        assertTrue(servicio.compensarDescuentos(
-                1L, Map.of(10L, 2)
-        ));
-
-        verify(productoClient, times(1))
-                .reponerStockIdempotente(
-                        10L,
-                        2,
-                        "COMPENSACION-1-10",
-                        "VENTA-1-10"
-                );
-
-        System.out.println(
-                "OK: DESCUENTO COMPENSADO");
+        verify(client).descontarStock(
+                eq(5L),
+                eq(AUTH),
+                eq(INTERNAL),
+                argThat(request ->
+                        claveInventario.equals(request.operationKey())
+                                && request.cantidadCuartos() == 4
+                )
+        );
     }
 
     @Test
-    void debeEvitarReposicionDuplicada() {
+    void debeRechazarClaveIncorrecta() {
 
-        when(verificacion.descuentoConfirmado(
-                10L, 2, "VENTA-1-10"
-        )).thenReturn(true);
+        when(client.descontarStock(
+                eq(5L),
+                eq(AUTH),
+                eq(INTERNAL),
+                any(DescuentoStockRequest.class)
+        )).thenReturn(
+                respuesta(UUID.randomUUID(), 40, 36)
+        );
 
-        when(verificacion.descuentoCompensado(
-                10L, 2, "VENTA-1-10"
-        )).thenReturn(true);
-
-        assertTrue(servicio.compensarDescuentos(
-                1L, Map.of(10L, 2)
-        ));
-
-        verifyNoInteractions(productoClient);
-
-        System.out.println(
-                "OK: REPOSICION DUPLICADA BLOQUEADA");
+        assertThrows(
+                ResponseStatusException.class,
+                () -> service.reconciliarDescuento(
+                        venta,
+                        operacion,
+                        AUTH
+                )
+        );
     }
 
     @Test
-    void debeEvitarReponerDescuentoNoConfirmado() {
+    void debeRechazarStockIncoherente() {
 
-        when(verificacion.descuentoConfirmado(
-                10L, 2, "VENTA-1-10"
-        )).thenReturn(false);
+        when(client.descontarStock(
+                eq(5L),
+                eq(AUTH),
+                eq(INTERNAL),
+                any(DescuentoStockRequest.class)
+        )).thenReturn(
+                respuesta(claveInventario, 40, 30)
+        );
 
-        assertFalse(servicio.compensarDescuentos(
-                1L, Map.of(10L, 2)
-        ));
-
-        verifyNoInteractions(productoClient);
-
-        System.out.println(
-                "OK: DESCUENTO NO CONFIRMADO");
+        assertThrows(
+                ResponseStatusException.class,
+                () -> service.reconciliarDescuento(
+                        venta,
+                        operacion,
+                        AUTH
+                )
+        );
     }
 
     @Test
-    void debeDetectarErrorDeComunicacion() {
+    void noDebeDescontarPolloSiSoloVendeComplementos() {
 
-        when(verificacion.descuentoConfirmado(
-                10L, 2, "VENTA-1-10"
+        venta.setTotalCuartos(0);
+
+        assertTrue(
+                service.reconciliarDescuento(
+                        venta,
+                        operacion,
+                        AUTH
+                )
+        );
+
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void noDebeConfirmarSiInventarioNoResponde() {
+
+        when(client.descontarStock(
+                eq(5L),
+                eq(AUTH),
+                eq(INTERNAL),
+                any(DescuentoStockRequest.class)
         )).thenThrow(
                 new IllegalStateException(
-                        "Servicio no disponible")
+                        "Inventario no disponible"
+                )
         );
 
-        assertFalse(servicio.compensarDescuentos(
-                1L, Map.of(10L, 2)
-        ));
-
-        verifyNoInteractions(productoClient);
-
-        System.out.println(
-                "OK: ERROR DE INVENTARIO CONTROLADO");
-    }
-
-    @Test
-    void debeDetectarReposicionNoConfirmada() {
-
-        when(verificacion.descuentoConfirmado(
-                10L, 2, "VENTA-1-10"
-        )).thenReturn(true);
-
-        when(verificacion.descuentoCompensado(
-                10L, 2, "VENTA-1-10"
-        )).thenReturn(false);
-
-        assertFalse(servicio.compensarDescuentos(
-                1L, Map.of(10L, 2)
-        ));
-
-        verify(productoClient, times(1))
-                .reponerStockIdempotente(
-                        10L,
-                        2,
-                        "COMPENSACION-1-10",
-                        "VENTA-1-10"
-                );
-
-        System.out.println(
-                "OK: REPOSICION PENDIENTE DE CONFIRMACION");
+        assertThrows(
+                RuntimeException.class,
+                () -> service.reconciliarDescuento(
+                        venta,
+                        operacion,
+                        AUTH
+                )
+        );
     }
 }

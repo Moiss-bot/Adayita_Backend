@@ -1,99 +1,185 @@
 package com.adayita.ventas.service;
 
-import com.adayita.ventas.client.ProductoClient;
+import com.adayita.ventas.dto.DescuentoStockRequest;
+import com.adayita.ventas.dto.ReposicionStockRequest;
 import com.adayita.ventas.dto.InventarioOperacionDTO;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.util.Optional;
+import java.util.Objects;
 
 @Service
 public class InventarioVerificacionService {
 
-    private final ProductoClient productoClient;
-
-    public InventarioVerificacionService(ProductoClient productoClient) {
-        this.productoClient = productoClient;
-    }
+    // VERIFICAR DESCUENTO DE INVENTARIO
 
     public boolean descuentoConfirmado(
-            Long productoId,
-            int cantidad,
-            String operationKey) {
+            Long inventarioId,
+            Long usuarioId,
+            DescuentoStockRequest request,
+            InventarioOperacionDTO operacion
+    ) {
 
-        if (productoId == null || productoId <= 0
-                || cantidad <= 0
-                || operationKey == null
-                || operationKey.isBlank()
-                || operationKey.length() > 150) {
+        validarOperacion(operacion);
 
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Datos de verificación de inventario inválidos"
+        boolean coincide =
+                Objects.equals(
+                        inventarioId,
+                        operacion.inventarioId()
+                )
+                        && Objects.equals(
+                        request.operationKey(),
+                        operacion.operationKey()
+                )
+                        && Objects.equals(
+                        request.ventaId(),
+                        operacion.ventaId()
+                )
+                        && Objects.equals(
+                        usuarioId,
+                        operacion.usuarioId()
+                )
+                        && Objects.equals(
+                        request.cantidadCuartos(),
+                        operacion.cantidadCuartos()
+                )
+                        && "DESCUENTO_VENTA".equals(
+                        operacion.tipo()
+                )
+                        && operacion.operacionOrigenKey() == null;
+
+        if (!coincide) {
+
+            throw respuestaInconsistente(
+                    "El descuento no corresponde a la venta solicitada"
             );
         }
 
-        Optional<InventarioOperacionDTO> resultado =
-                productoClient.consultarOperacionInventario(operationKey);
+        long stockEsperado =
+                (long) operacion.stockAnterior()
+                        - request.cantidadCuartos();
 
-        if (resultado.isEmpty()) {
-            return false;
-        }
+        if (stockEsperado != operacion.stockNuevo()
+                || stockEsperado < 0) {
 
-        InventarioOperacionDTO operacion = resultado.get();
-
-        if (!operationKey.equals(operacion.getOperationKey())
-                || !productoId.equals(operacion.getProductoId())
-                || !Integer.valueOf(cantidad).equals(operacion.getCantidad())
-                || !"DESCUENTO".equals(operacion.getTipo())) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "La operación de inventario no coincide con el descuento esperado"
+            throw respuestaInconsistente(
+                    "El descuento presenta una inconsistencia de stock"
             );
         }
 
         return true;
     }
 
-    public boolean descuentoCompensado(
-            Long productoId,
-            int cantidad,
-            String operationKey) {
+    // VERIFICAR REPOSICION DE INVENTARIO
 
-        if (productoId == null || productoId <= 0
-                || cantidad <= 0
-                || operationKey == null
-                || operationKey.isBlank()
-                || operationKey.length() > 150) {
+    public boolean reposicionConfirmada(
+            Long inventarioId,
+            Long usuarioId,
+            Integer cantidadCuartos,
+            ReposicionStockRequest request,
+            InventarioOperacionDTO operacion
+    ) {
+
+        validarOperacion(operacion);
+
+        if (cantidadCuartos == null
+                || cantidadCuartos <= 0) {
 
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Datos de verificación de reposición inválidos"
+                    "Cantidad de reposición inválida"
             );
         }
 
-        Optional<InventarioOperacionDTO> resultado =
-                productoClient.consultarReposicionDeDescuento(operationKey);
+        boolean coincide =
+                Objects.equals(
+                        inventarioId,
+                        operacion.inventarioId()
+                )
+                        && Objects.equals(
+                        request.operationKey(),
+                        operacion.operationKey()
+                )
+                        && Objects.equals(
+                        request.operacionOrigenKey(),
+                        operacion.operacionOrigenKey()
+                )
+                        && Objects.equals(
+                        request.ventaId(),
+                        operacion.ventaId()
+                )
+                        && Objects.equals(
+                        usuarioId,
+                        operacion.usuarioId()
+                )
+                        && Objects.equals(
+                        cantidadCuartos,
+                        operacion.cantidadCuartos()
+                )
+                        && "REPOSICION_ANULACION".equals(
+                        operacion.tipo()
+                );
 
-        if (resultado.isEmpty()) {
-            return false;
+        if (!coincide) {
+
+            throw respuestaInconsistente(
+                    "La reposición no corresponde al descuento original"
+            );
         }
 
-        InventarioOperacionDTO reposicion = resultado.get();
+        long stockEsperado =
+                (long) operacion.stockAnterior()
+                        + cantidadCuartos;
 
-        if (!productoId.equals(reposicion.getProductoId())
-                || !Integer.valueOf(cantidad).equals(reposicion.getCantidad())
-                || !"REPOSICION".equals(reposicion.getTipo())
-                || !operationKey.equals(reposicion.getOperacionOrigenKey())) {
+        if (stockEsperado != operacion.stockNuevo()) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "La reposición no coincide con el descuento esperado"
+            throw respuestaInconsistente(
+                    "La reposición presenta una inconsistencia de stock"
             );
         }
 
         return true;
+    }
+
+    // VALIDAR RESPUESTA DEL MICROSERVICIO
+
+    private void validarOperacion(
+            InventarioOperacionDTO operacion
+    ) {
+
+        if (operacion == null
+                || operacion.id() == null
+                || operacion.id() <= 0
+                || operacion.inventarioId() == null
+                || operacion.operationKey() == null
+                || operacion.ventaId() == null
+                || operacion.usuarioId() == null
+                || operacion.tipo() == null
+                || operacion.cantidadCuartos() == null
+                || operacion.cantidadCuartos() <= 0
+                || operacion.stockAnterior() == null
+                || operacion.stockNuevo() == null
+                || operacion.stockAnterior() < 0
+                || operacion.stockNuevo() < 0
+                || operacion.fechaHora() == null) {
+
+            throw respuestaInconsistente(
+                    "Respuesta inválida del servicio de inventario"
+            );
+        }
+    }
+
+    // MANEJAR RESPUESTAS INCONSISTENTES
+
+    private ResponseStatusException respuestaInconsistente(
+            String mensaje
+    ) {
+
+        return new ResponseStatusException(
+                HttpStatus.BAD_GATEWAY,
+                mensaje
+        );
     }
 }

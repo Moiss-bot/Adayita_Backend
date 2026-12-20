@@ -28,38 +28,86 @@ public class Usuario implements UserDetails {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
-    private Rol rol = Rol.VENDEDOR;
+    private Rol rol = Rol.CAJERO;
 
     @Column(nullable = false, columnDefinition = "boolean default true")
     private boolean activo = true;
-    public boolean isActivo() { return activo; }
-    public void setActivo(boolean activo) { this.activo = activo; }
 
     @Column(nullable = false, columnDefinition = "bigint default 0")
     private long versionSesion = 0;
-    public long getVersionSesion() { return versionSesion; }
-    public void invalidarSesiones() { versionSesion++; }
 
     public Usuario() {}
 
     public Long getId() { return id; }
+
     public void setId(Long id) { this.id = id; }
-    @Override public String getUsername() { return username; }
-    public void setUsername(String username) { this.username = username; }
-    @Override public String getPassword() { return password; }
-    public void setPassword(String password) { this.password = password; }
+
+    @Override
+    public String getUsername() { return username; }
+
+    public void setUsername(String username) {
+        this.username = username;
+    }
+
+    @Override
+    public String getPassword() { return password; }
+
+    public void setPassword(String password) {
+        this.password = password;
+    }
+
     public String getEmail() { return email; }
-    public void setEmail(String email) { this.email = email; }
+
+    public void setEmail(String email) {
+        this.email = email;
+    }
+
     public Rol getRol() { return rol; }
-    public void setRol(Rol rol) { this.rol = rol; }
+
+    public void setRol(Rol rol) {
+        this.rol = rol;
+    }
+
+    public boolean isActivo() { return activo; }
+
+    public void setActivo(boolean activo) {
+        this.activo = activo;
+    }
+
+    public long getVersionSesion() {
+        return versionSesion;
+    }
+
+    public void invalidarSesiones() {
+        versionSesion++;
+    }
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        Rol rolSeguro = rol == null ? Rol.VENDEDOR : rol;
-        return List.of(() -> "ROLE_" + rolSeguro.name());
+        if (rol == null) {
+            return List.of();
+        }
+
+        return List.of(() -> "ROLE_" + rol.name());
     }
-    @Override public boolean isAccountNonExpired() { return true; }
-    @Override public boolean isAccountNonLocked() { return true; }
-    @Override public boolean isCredentialsNonExpired() { return true; }
-    @Override public boolean isEnabled() { return activo; }
+
+    @Override
+    public boolean isAccountNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isAccountNonLocked() {
+        return true;
+    }
+
+    @Override
+    public boolean isCredentialsNonExpired() {
+        return true;
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return activo;
+    }
 }

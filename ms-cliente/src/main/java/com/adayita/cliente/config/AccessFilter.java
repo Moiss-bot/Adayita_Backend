@@ -1,39 +1,99 @@
 package com.adayita.cliente.config;
+
+import io.jsonwebtoken.Claims;
+import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.JwtParser;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import jakarta.servlet.*;
-import jakarta.servlet.http.*;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+
+import javax.crypto.SecretKey;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
+import java.util.List;
 
 @Component
 public class AccessFilter extends OncePerRequestFilter {
- private final javax.crypto.SecretKey key;
- public AccessFilter(@Value("${jwt.secret:MaranathaStoreClaveSuperSeguraJWT2026Maranatha}") String secret) { this.key=Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8)); }
- @Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse res,FilterChain chain) throws ServletException,IOException {
-   String p=req.getRequestURI(), method=req.getMethod();
-   if(!p.startsWith("/clientes")){chain.doFilter(req,res);return;}
-   String service=req.getHeader("X-Internal-Token");
-   boolean internalPath = method.equals("GET") || false;
-   if(internalPath && service!=null){
-     try { var c=Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(service).getBody();
-       if("ms-ventas".equals(c.getSubject()) && "INTERNAL_STOCK".equals(c.get("role",String.class)) && c.getExpiration()!=null){chain.doFilter(req,res);return;}
-     }catch(Exception ignored){} }
 
-   String header=req.getHeader("Authorization"); String role;
-   try {
-     if(header==null || !header.startsWith("Bearer "))throw new IllegalArgumentException();
-     var claims=Jwts.parserBuilder().setSigningKey(key).build().parseClaimsJws(header.substring(7)).getBody();
-     role=claims.get("role",String.class);
-     if(claims.getSubject()==null || claims.getExpiration()==null || !("ROLE_ADMIN".equals(role)||"ROLE_VENDEDOR".equals(role)))throw new IllegalArgumentException();
-   }catch(Exception e){deny(res,401,"Token requerido o inválido");return;}
-   boolean adminOnly=method.equals("DELETE");
-   if(adminOnly && !"ROLE_ADMIN".equals(role)){deny(res,403,"Operación reservada al administrador");return;}
-   chain.doFilter(req,res);
- }
- private void deny(HttpServletResponse res,int status,String message)throws IOException{res.setStatus(status);res.setContentType("application/json;charset=UTF-8");res.getWriter().write("{\"status\":"+status+",\"message\":\""+message+"\"}");}
+    private final JwtParser jwtParser;
+
+    public AccessFilter(
+            @Value("${jwt.secret}") String secret
+    ) {
+
+        SecretKey key = Keys.hmacShaKeyFor(
+                secret.getBytes(StandardCharsets.UTF_8)
+        );
+
+        this.jwtParser = Jwts.parser()
+                .verifyWith(key)
+                .build();
+    }
+
+    @Override
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain
+    ) throws ServletException, IOException {
+
+        String header = request.getHeader("Authorization");
+
+        if (header != null && header.startsWith("Bearer ")) {
+
+            try {
+
+                String token = header.substring(7);
+
+                Claims claims = jwtParser
+                        .parseSignedClaims(token)
+                        .getPayload();
+
+                String username = claims.getSubject();
+                String role = claims.get("role", String.class);
+
+                Long usuarioId = claims.get("uid", Long.class);
+                Long versionSesion = claims.get("sv", Long.class);
+
+                if (username == null || username.isBlank()
+                        || claims.getExpiration() == null
+                        || usuarioId == null || usuarioId <= 0
+                        || versionSesion == null || versionSesion < 0
+                        || !("ROLE_ADMIN".equals(role)
+                        || "ROLE_CAJERO".equals(role))) {
+
+                    throw new IllegalArgumentException(
+                            "Token inválido"
+                    );
+                }
+
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(
+                                username,
+                                null,
+                                List.of(
+                                        new SimpleGrantedAuthority(role)
+                                )
+                        );
+
+                SecurityContextHolder.getContext()
+                        .setAuthentication(authentication);
+
+            } catch (JwtException | IllegalArgumentException ex) {
+
+                SecurityContextHolder.clearContext();
+            }
+        }
+
+        filterChain.doFilter(request, response);
+    }
 }

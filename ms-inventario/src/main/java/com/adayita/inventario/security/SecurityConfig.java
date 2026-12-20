@@ -1,7 +1,9 @@
-
 package com.adayita.inventario.security;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
+
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -9,7 +11,9 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import jakarta.servlet.DispatcherType;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 @Configuration
 public class SecurityConfig {
@@ -21,7 +25,13 @@ public class SecurityConfig {
             InternalTokenService internalTokenService
     ) throws Exception {
 
+        InternalAuthenticationFilter internalFilter =
+                new InternalAuthenticationFilter(
+                        internalTokenService
+                );
+
         return http
+
                 .csrf(csrf -> csrf.disable())
 
                 .sessionManagement(session ->
@@ -31,71 +41,173 @@ public class SecurityConfig {
                 )
 
                 .httpBasic(basic -> basic.disable())
+
                 .formLogin(form -> form.disable())
 
+                .logout(logout -> logout.disable())
+
                 .exceptionHandling(ex -> ex
+
                         .authenticationEntryPoint(
                                 (request, response, exception) ->
-                                        response.sendError(
+                                        responderError(
+                                                response,
                                                 HttpServletResponse.SC_UNAUTHORIZED,
-                                                "Autenticacion requerida"
+                                                "Autenticación requerida"
                                         )
                         )
+
                         .accessDeniedHandler(
                                 (request, response, exception) ->
-                                        response.sendError(
+                                        responderError(
+                                                response,
                                                 HttpServletResponse.SC_FORBIDDEN,
-                                                "Acceso denegado"
+                                                "No tienes permisos para realizar esta operación"
                                         )
                         )
                 )
 
                 .authorizeHttpRequests(auth -> auth
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+
+                        .dispatcherTypeMatchers(
+                                DispatcherType.ERROR
+                        ).permitAll()
+
+                        .requestMatchers(
+                                HttpMethod.OPTIONS,
+                                "/**"
+                        ).permitAll()
+
+                        // Comunicación interna con ms-ventas
+
                         .requestMatchers(
                                 HttpMethod.POST,
-                                "/internal/facturacion/emision/beta",
-                                "/internal/facturacion/emision/local"
+                                "/internal/inventario/{id}/descontar",
+                                "/internal/inventario/{id}/reponer"
                         ).hasRole("SERVICE_VENTAS")
 
-                        .requestMatchers("/internal/**").denyAll()
+                        // Comunicación interna con ms-caja.
+                        // El controlador verifica también
+                        // X-Caja-Internal-Token.
+
                         .requestMatchers(
+                                HttpMethod.POST,
+                                "/internal/inventario/inicial",
+                                "/internal/inventario/{id}/cierre"
+                        ).hasAnyRole("ADMIN", "CAJERO")
+
+                        .requestMatchers(HttpMethod.POST, "/internal/inventario/{id}/reabrir")
+                        .hasRole("ADMIN")
+
+                        // Bloquear las demás rutas internas
+
+                        .requestMatchers(
+                                "/internal/**"
+                        ).denyAll()
+
+                        // Monitoreo y documentación
+
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/actuator/health",
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",
+                                "/api-docs",
                                 "/api-docs/**",
                                 "/v3/api-docs/**"
                         ).permitAll()
 
-                        // Spring reenvia a /error cuando un controller lanza
-                        // excepcion. Esa peticion interna no lleva el token,
-                        // asi que sin permitAll terminaba en 401 y el cliente
-                        // recibia un error en vez del mensaje real.
-                        .requestMatchers("/error").permitAll()
+                        // Historial de inventario: ADMIN
 
                         .requestMatchers(
                                 HttpMethod.GET,
-                                "/api/facturacion/ruc/**",
-                                "/api/facturacion/dni/**",
-                                "/api/facturacion/laboratorio/comprobantes/{serie}/{numero}"
-                        ).hasAnyRole("ADMIN", "VENDEDOR")
-
-                        .requestMatchers(
-                                "/api/facturacion/**"
+                                "/api/inventario",
+                                "/api/inventario/fecha/{fecha}",
+                                "/api/inventario/{id}/movimientos",
+                                "/api/inventario/movimientos/usuario/{usuarioId}",
+                                "/api/inventario/movimientos/venta/{ventaId}"
                         ).hasRole("ADMIN")
 
-                        .anyRequest().authenticated()
+                        // Ajustes manuales: ADMIN
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/inventario/{id}/ajustes"
+                        ).hasRole("ADMIN")
+
+                        // Consulta de inventario
+
+                        .requestMatchers(
+                                HttpMethod.GET,
+                                "/api/inventario/actual",
+                                "/api/inventario/{id:[0-9]+}"
+                        ).hasAnyRole("ADMIN", "CAJERO")
+
+                        // Producción adicional
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/inventario/{id}/produccion"
+                        ).hasAnyRole("ADMIN", "CAJERO")
+
+                        // Impedir apertura y cierre directos
+
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/inventario/inicial",
+                                "/api/inventario/{id}/cierre"
+                        ).denyAll()
+
+                        // Denegar cualquier otra solicitud
+
+                        .anyRequest().denyAll()
                 )
 
                 .addFilterBefore(
                         jwtFilter,
                         UsernamePasswordAuthenticationFilter.class
                 )
-                .addFilterBefore(
-                        new InternalAuthenticationFilter(
-                                internalTokenService
-                        ),
+
+                .addFilterAfter(
+                        internalFilter,
                         JwtAuthenticationFilter.class
                 )
+
                 .build();
+    }
+
+    @Bean
+    public FilterRegistrationBean<JwtAuthenticationFilter>
+    jwtFilterRegistration(
+            JwtAuthenticationFilter jwtFilter
+    ) {
+
+        FilterRegistrationBean<JwtAuthenticationFilter> registration =
+                new FilterRegistrationBean<>(jwtFilter);
+
+        registration.setEnabled(false);
+
+        return registration;
+    }
+
+    private void responderError(
+            HttpServletResponse response,
+            int status,
+            String mensaje
+    ) throws IOException {
+
+        response.setStatus(status);
+
+        response.setContentType("application/json");
+
+        response.setCharacterEncoding(
+                StandardCharsets.UTF_8.name()
+        );
+
+        response.getWriter().write(
+                "{\"status\":" + status
+                        + ",\"message\":\""
+                        + mensaje + "\"}"
+        );
     }
 }

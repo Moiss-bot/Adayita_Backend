@@ -6,11 +6,15 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
 public class InternalAuthenticationFilter
@@ -32,8 +36,9 @@ public class InternalAuthenticationFilter
         String ruta = request.getServletPath();
 
         boolean rutaInterna =
-                "/internal/facturacion/emision/beta".equals(ruta)
-                        || "/internal/facturacion/emision/local".equals(ruta);
+                ruta.matches(
+                        "/internal/inventario/[0-9]+/(descontar|reponer)"
+                );
 
         return !rutaInterna
                 || !"POST".equals(request.getMethod());
@@ -46,41 +51,81 @@ public class InternalAuthenticationFilter
             FilterChain filterChain
     ) throws ServletException, IOException {
 
+        Authentication authentication =
+                SecurityContextHolder.getContext()
+                        .getAuthentication();
+
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || !(authentication.getPrincipal()
+                instanceof Long usuarioId)
+                || usuarioId <= 0) {
+
+            responderNoAutorizado(
+                    response,
+                    "Token de acceso requerido"
+            );
+
+            return;
+        }
+
+        boolean rolValido = authentication.getAuthorities()
+                .stream()
+                .anyMatch(authority ->
+                        "ROLE_ADMIN".equals(authority.getAuthority())
+                                || "ROLE_CAJERO".equals(
+                                authority.getAuthority()
+                        )
+                );
+
+        if (!rolValido) {
+
+            responderNoAutorizado(
+                    response,
+                    "Usuario no autorizado"
+            );
+
+            return;
+        }
+
         String token = request.getHeader(
                 "X-Internal-Token"
         );
 
         if (!tokenService.validar(token)) {
 
-            response.setStatus(
-                    HttpServletResponse.SC_UNAUTHORIZED);
-
-            response.setContentType(
-                    "application/json");
-
-            response.getWriter().write(
-                    "{\"message\":\"Autenticacion interna requerida\"}"
+            responderNoAutorizado(
+                    response,
+                    "Autenticación interna requerida"
             );
 
             return;
         }
 
-        var authentication =
-                new UsernamePasswordAuthenticationToken(
-                        "ms-ventas",
-                        null,
-                        List.of(
-                                new SimpleGrantedAuthority(
-                                        "ROLE_SERVICE_VENTAS")
-                        )
+        List<GrantedAuthority> autoridades =
+                new ArrayList<>(
+                        authentication.getAuthorities()
                 );
 
-        var contexto =
-                SecurityContextHolder.createEmptyContext();
+        autoridades.add(
+                new SimpleGrantedAuthority(
+                        "ROLE_SERVICE_VENTAS"
+                )
+        );
 
-        contexto.setAuthentication(authentication);
+        UsernamePasswordAuthenticationToken authInterna =
+                new UsernamePasswordAuthenticationToken(
+                        usuarioId,
+                        null,
+                        autoridades
+                );
 
-        SecurityContextHolder.setContext(contexto);
+        authInterna.setDetails(
+                authentication.getDetails()
+        );
+
+        SecurityContextHolder.getContext()
+                .setAuthentication(authInterna);
 
         try {
 
@@ -88,7 +133,31 @@ public class InternalAuthenticationFilter
 
         } finally {
 
-            SecurityContextHolder.clearContext();
+            SecurityContextHolder.getContext()
+                    .setAuthentication(authentication);
         }
+    }
+
+    private void responderNoAutorizado(
+            HttpServletResponse response,
+            String mensaje
+    ) throws IOException {
+
+        SecurityContextHolder.clearContext();
+
+        response.setStatus(
+                HttpServletResponse.SC_UNAUTHORIZED
+        );
+
+        response.setContentType("application/json");
+
+        response.setCharacterEncoding(
+                StandardCharsets.UTF_8.name()
+        );
+
+        response.getWriter().write(
+                "{\"status\":401,\"message\":\""
+                        + mensaje + "\"}"
+        );
     }
 }
